@@ -277,7 +277,7 @@ People who live with several conditions keep medicines, appointments, lab report
 | Commits deliberately kept clean and self-contained | rebase and merge |
 | Syncing branches, never feature work | merge commit |
 
-**Evidence:** `main`'s ruleset (id 27129248), read 2026-12-01: deletion and non-fast-forward blocked, pull request required (merge, squash and rebase allowed), code scanning required, and the `Gate` status check from GitHub Actions required, without requiring the branch to be up to date. No linear-history rule. The Instrumented checks (R123) are not required.
+**Evidence:** `main`'s ruleset (id 27129248), read 2026-12-01: deletion and non-fast-forward blocked, pull request required (merge, squash and rebase allowed), code scanning required, and the `Gate` status check from GitHub Actions required, without requiring the branch to be up to date. No linear-history rule. The Instrumented checks (R123) are not required. One bypass: the repository admin role, for pull requests only, so the owner can merge a pull request past the checks when GitHub Actions or code scanning is down; direct pushes stay blocked for everyone.
 
 **Acceptance:** `main`'s ruleset requires a pull request and the `Gate` check, and blocks force pushes and deletion. The README states this as its "How changes land" section, and each pull request's description names its method.
 

@@ -20,8 +20,8 @@ permissions:
 jobs:
   gate:
     # `main`'s ruleset requires a check by this exact name (SPEC:R07). Renaming the job, or adding a path
-    # filter to this workflow, leaves every pull request waiting for a check that never reports: change
-    # the ruleset in the same step.
+    # filter to this workflow, leaves every pull request waiting for a check that never reports, which
+    # only the owner's outage bypass gets past: change the ruleset in the same step.
     name: Gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
