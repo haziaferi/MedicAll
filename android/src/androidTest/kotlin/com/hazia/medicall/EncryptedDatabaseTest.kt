@@ -14,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
@@ -174,22 +175,7 @@ class EncryptedDatabaseTest {
     // and keeps each birth date's stamp.
     @Test
     fun anUpgradeDropsTheOldTriggersFirst_SPEC_R15() {
-        openAndProbe(keyA)
-        // Back to schema 2, as that version left it, with a trigger no version makes.
-        val old = openEncryptedDatabase(context, keyA, name).database
-        runBlocking {
-            old.useWriterConnection { c ->
-                for (sql in listOf(
-                    "INSERT INTO profile(id, name, name_hlc, name_device, birth_date, kind, details_hlc, details_device, removed_at, removed_hlc, removed_device) " +
-                        "VALUES ('p-old', 'Profile Old', 5, 'dev-old', '1990-01-01', 'person', 7, 'dev-old', NULL, 5, 'dev-old')",
-                    "ALTER TABLE profile DROP COLUMN birth_hlc",
-                    "ALTER TABLE profile DROP COLUMN birth_device",
-                    "CREATE TRIGGER old_sentinel AFTER UPDATE ON profile BEGIN SELECT 1; END",
-                    "PRAGMA user_version = 2",
-                )) c.usePrepared(sql) { it.step() }
-            }
-        }
-        old.close()
+        writeVersionTwo()
 
         val db = openEncryptedDatabase(context, keyA, name).database
         try {
@@ -205,6 +191,45 @@ class EncryptedDatabaseTest {
         } finally {
             db.close()
         }
+    }
+
+    /**
+     * The encrypted file as schema 2 left it, built from the exported `2.json` (never by undoing the later versions
+     * by hand, which goes stale when a version is added), holding one profile and a trigger no version makes.
+     */
+    private fun writeVersionTwo() {
+        val schema = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("com.hazia.medicall.data.MedicAllDatabase/2.json").bufferedReader().use { JSONObject(it.readText()) }
+            .getJSONObject("database")
+        openAndProbe(keyA) // the file, keyed
+        val db = openEncryptedDatabase(context, keyA, name).database
+        runBlocking {
+            db.useWriterConnection { c ->
+                suspend fun exec(sql: String) = c.usePrepared(sql) { it.step() }
+                val tables = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") { s ->
+                    buildList { while (s.step()) add(s.getText(0)) }
+                }
+                exec("PRAGMA foreign_keys = OFF")
+                tables.forEach { exec("DROP TABLE `$it`") } // its triggers and indices go with it
+                val entities = schema.getJSONArray("entities")
+                for (i in 0 until entities.length()) {
+                    val e = entities.getJSONObject(i)
+                    val table = e.getString("tableName")
+                    exec(e.getString("createSql").replace("\${TABLE_NAME}", table))
+                    val indices = e.optJSONArray("indices") ?: continue
+                    for (j in 0 until indices.length()) exec(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table))
+                }
+                val setup = schema.getJSONArray("setupQueries")
+                for (i in 0 until setup.length()) exec(setup.getString(i))
+                exec(
+                    "INSERT INTO profile(id, name, name_hlc, name_device, birth_date, kind, details_hlc, details_device, removed_at, removed_hlc, removed_device) " +
+                        "VALUES ('p-old', 'Profile Old', 5, 'dev-old', '1990-01-01', 'person', 7, 'dev-old', NULL, 5, 'dev-old')"
+                )
+                exec("CREATE TRIGGER old_sentinel AFTER UPDATE ON profile BEGIN SELECT 1; END")
+                exec("PRAGMA user_version = 2")
+            }
+        }
+        db.close()
     }
 
     @Test

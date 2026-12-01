@@ -24,6 +24,9 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // The exported schemas, so an instrumented test can build a file exactly as an older version left it.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("data/schemas"))
 }
 
 dependencies {
