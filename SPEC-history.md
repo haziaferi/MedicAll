@@ -187,4 +187,4 @@ Not a source of current rules: `SPEC.md` is. One line per change, newest at the 
 - 2026-12-01 · R123 · added · instrumented tests compile in the Gate and run on API 30 and 36 emulators, an optional check · builder
 - 2026-12-01 · R07 · changed · the Gate is a required status check on main; Instrumented is not · owner
 - 2026-12-01 · R07 · changed · the owner alone may merge a pull request past the checks, during an outage of Actions or code scanning; never an agent; direct pushes stay blocked · owner
-- 2026-12-02 · R07 · changed · Claude through its GitHub App cannot bypass the checks; a local agent session, on the owner's admin token, never does · owner
+- 2026-12-02 · R07 · changed · an agent may merge on the owner's word; the GitHub App cannot bypass, a local session never does; gaps GitHub leaves named · owner
