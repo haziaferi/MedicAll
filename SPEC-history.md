@@ -184,4 +184,4 @@ Not a source of current rules: `SPEC.md` is. One line per change, newest at the 
 - 2026-11-26 · R122 · changed · Material 3 fixed roles take the containers and the text colour · owner
 - 2026-11-27 · R114 · changed · a focused text field's outline takes the main colour at 2 dp · owner
 - 2026-11-27 · R122 · changed · a text field shows focus by its own outline, not the focus ring · owner
-- 2026-12-01 · R123 · added · instrumented tests compile in the Gate; EncryptedDatabaseTest on API 30 and 36 emulators, an optional check · builder
+- 2026-12-01 · R123 · added · instrumented tests compile in the Gate and run on API 30 and 36 emulators, an optional check · builder

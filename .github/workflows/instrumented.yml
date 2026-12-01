@@ -1,21 +1,24 @@
-# EncryptedDatabaseTest on an emulator (SPEC:R123): SQLCipher and Room upgrades on a real Android runtime,
-# at minSdk (API 30) and targetSdk (API 36). A separate, optional check: the Gate compiles every
-# instrumented test, this job runs only the database suite, and the full instrumented level still runs
-# on phones before a phase closes (SPEC:R99).
+# The instrumented tests on an emulator (SPEC:R123): SQLCipher and Room upgrades, the key store and the
+# Storage Access Framework (over the debug build's stub provider) on a real Android runtime, at minSdk
+# (API 30) and targetSdk (API 36). A separate, optional check, not part of the Gate; the instrumented
+# level still runs on phones before a phase closes (SPEC:R99).
 # Actions are pinned to commit hashes; the comment beside each names its version.
 name: Instrumented
 
 on:
   pull_request:
     branches: [main]
-    paths:
+    paths: &code
+      - "core/**"
       - "data/**"
       - "android/**"
       - "gradle/**"
       - "*.gradle.kts"
+      - "gradle.properties"
       - ".github/workflows/instrumented.yml"
   push:
     branches: [main]
+    paths: *code
   workflow_dispatch:
 
 concurrency:
@@ -26,8 +29,8 @@ permissions:
   contents: read
 
 jobs:
-  database:
-    name: EncryptedDatabaseTest (API ${{ matrix.api-level }})
+  instrumented:
+    name: Instrumented (API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -36,6 +39,10 @@ jobs:
         api-level: [30, 36]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The matrix must follow the build: fail when minSdk or targetSdk moves and this list does not.
+      - name: API level is minSdk or targetSdk
+        run: grep -qE '^(minSdk|targetSdk) = "${{ matrix.api-level }}"$' gradle/libs.versions.toml
 
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -55,7 +62,7 @@ jobs:
       - name: Build the app and test APKs
         run: ./gradlew :android:assembleDebug :android:assembleDebugAndroidTest
 
-      - name: EncryptedDatabaseTest
+      - name: Instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
@@ -63,7 +70,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ./gradlew :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.hazia.medicall.EncryptedDatabaseTest
+          script: ./gradlew :android:connectedDebugAndroidTest
 
       - name: Keep the test reports
         if: failure()

@@ -1,7 +1,6 @@
 # The tests every pull request must pass (SPEC:R99): the shared modules on the desktop JVM and
 # the Android unit tests. The instrumented tests are compiled here so they cannot go stale unseen
-# (SPEC:R123); EncryptedDatabaseTest runs on an emulator in instrumented.yml, and the full instrumented
-# level runs on phones before a phase closes.
+# (SPEC:R123); they run on emulators in instrumented.yml, and on phones before a phase closes.
 name: Gate
 
 on:
