@@ -124,6 +124,7 @@ Kinds: O owner rule · D decided · I inherited · A assumed · Q open.
 | D-R98 | Time zones and daylight saving | 17. Edge cases |
 | D-R99 | Test plan | 18. Tests and rollout |
 | D-R100 | Rollout phases | 18. Tests and rollout |
+| D-R123 | Instrumented tests in CI | 18. Tests and rollout |
 | D-R101 | No interaction checks | Out of scope |
 | D-R102 | No diagnosis or advice | Out of scope |
 | D-R103 | No AI or LLM features | Out of scope |
@@ -1851,6 +1852,23 @@ Text on each of the three containers takes the text colour; Material's error con
 
 **Since:** 2026-11-24 · owner · agreed rewording
 
+### D-R123 · Instrumented tests in CI
+
+**Rule:** The Gate compiles every instrumented test on each pull request and fails if one does not compile. A separate check runs every instrumented test on an emulator at minSdk and at targetSdk, on each pull request that touches the shared, data or Android code or the build; it is not part of the Gate, so a red run is read before merging but is never a required check. The instrumented level still runs on phones as R99 sets.
+
+**Why:** An instrumented test that is never compiled or run goes stale unseen: the R15 upgrade test kept checking schema 2 after schema 4 shipped. An emulator boot adds minutes and at times fails for reasons outside the code, so it stays out of the Gate. An emulator has no secure hardware of its own, so phones still close a phase.
+
+**Values:**
+
+| Check | Runs | Part of the Gate |
+|---|---|---|
+| Instrumented tests compile | in the Gate, every pull request | yes |
+| Every instrumented test, API 30 and API 36 emulators | the Instrumented workflow, pull requests touching `core/`, `data/`, `android/` or the build | no |
+
+**Acceptance:** The Gate fails when an instrumented test does not compile, and the Instrumented workflow runs every instrumented test on API 30 and API 36 emulators.
+
+**Since:** 2026-12-01 · builder · own words
+
 ## Acceptance list
 
 - R01 · Purpose statement: The About screen and the first-run screen show the English text verbatim.
@@ -1956,6 +1974,7 @@ Text on each of the three containers takes the text colour; Material's error con
 - R97 · A profile removed: A removed and restored profile has the same record count as before.
 - R98 · Time zones and daylight saving: Emivita's daylight-saving scheduler tests pass in the port.
 - R99 · Test plan: CI runs the unit, reader and speccheck levels on every pull request and fails the check on any failure.
+- R123 · Instrumented tests in CI: The Gate fails when an instrumented test does not compile, and the Instrumented workflow runs every instrumented test on API 30 and API 36 emulators.
 - R101 · No interaction checks: No screen or notification states that two medicines interact.
 - R102 · No diagnosis or advice: No text in the app recommends a treatment or names a condition from data.
 - R103 · No AI or LLM features: The dependency list holds no machine-learning or language-model library, apart from ZXing and OCR.
