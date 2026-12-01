@@ -186,4 +186,4 @@ Not a source of current rules: `SPEC.md` is. One line per change, newest at the 
 - 2026-11-27 · R122 · changed · a text field shows focus by its own outline, not the focus ring · owner
 - 2026-12-01 · R123 · added · instrumented tests compile in the Gate and run on API 30 and 36 emulators, an optional check · builder
 - 2026-12-01 · R07 · changed · the Gate is a required status check on main; Instrumented is not · owner
-- 2026-12-01 · R07 · changed · the repository admin may bypass the ruleset when merging a pull request, for outages; direct pushes stay blocked · owner
+- 2026-12-01 · R07 · changed · the owner alone may merge a pull request past the checks, during an outage of Actions or code scanning; never an agent; direct pushes stay blocked · owner
