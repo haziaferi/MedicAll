@@ -1,5 +1,7 @@
 # The tests every pull request must pass (SPEC:R99): the shared modules on the desktop JVM and
-# the Android unit tests. Instrumented suites need a phone and run before a phase closes.
+# the Android unit tests. The instrumented tests are compiled here so they cannot go stale unseen
+# (SPEC:R123); EncryptedDatabaseTest runs on an emulator in instrumented.yml, and the full instrumented
+# level runs on phones before a phase closes.
 name: Gate
 
 on:
@@ -33,6 +35,10 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew :core:desktopTest :data:desktopTest :ui:desktopTest :android:testDebugUnitTest
+
+      # Compile only: running them needs an emulator, which instrumented.yml provides for the database suite.
+      - name: Instrumented tests compile
+        run: ./gradlew :android:compileDebugAndroidTestSources
 
       # speccheck exits 2 on BLOCK, 1 on ASK (a question for the owner), 0 otherwise: only BLOCK fails.
       - name: speccheck
