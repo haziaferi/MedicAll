@@ -267,7 +267,7 @@ People who live with several conditions keep medicines, appointments, lab report
 
 ### D-R07 · How changes land
 
-**Rule:** Every change reaches `main` through a pull request that the owner merges, by the method its row gives. CI runs the full gate on each pull request and the Gate check must pass before a merge, `main`'s ruleset blocks direct pushes, force pushes and deletion, and no version tag is made before the first release. The one exception to the checks is the owner's own merge past them while GitHub Actions or code scanning is down; an agent never merges past them (`gh pr merge --admin`), whoever's token it holds.
+**Rule:** Every change reaches `main` through a pull request that the owner merges, by the method its row gives. CI runs the full gate on each pull request and the Gate check must pass before a merge, `main`'s ruleset blocks direct pushes, force pushes and deletion, and no version tag is made before the first release. The one exception to the checks is the owner's own merge past them while GitHub Actions or code scanning is down: Claude working through its GitHub App cannot make it, and a local agent session, which holds the owner's admin token and so could, never does (`gh pr merge --admin`).
 
 **Values:**
 
@@ -277,11 +277,11 @@ People who live with several conditions keep medicines, appointments, lab report
 | Commits deliberately kept clean and self-contained | rebase and merge |
 | Syncing branches, never feature work | merge commit |
 
-**Evidence:** `main`'s ruleset (id 27129248), read 2026-12-01: deletion and non-fast-forward blocked, pull request required (merge, squash and rebase allowed), code scanning required, and the `Gate` status check from GitHub Actions required, without requiring the branch to be up to date. No linear-history rule. The Instrumented checks (R123) are not required. One bypass: the repository admin role, for pull requests only, so the owner can merge a pull request past the checks when GitHub Actions or code scanning is down; direct pushes stay blocked for everyone.
+**Evidence:** `main`'s ruleset (id 27129248), read 2026-12-01: deletion and non-fast-forward blocked, pull request required (merge, squash and rebase allowed), code scanning required, and the `Gate` status check from GitHub Actions required, without requiring the branch to be up to date. No linear-history rule. The Instrumented checks (R123) are not required. One bypass: the repository admin role, for pull requests only, so the owner can merge a pull request past the checks when GitHub Actions or code scanning is down; direct pushes stay blocked for everyone. The Claude GitHub App, as the owner set it on 2026-12-02: administration read-only; code, pull requests, checks and workflows read and write. It holds no repository role, so it is not a bypass actor and cannot change the ruleset, and a `Gate` check it posts does not count, since the rule takes `Gate` only from GitHub Actions (app 15368). Agent sessions on the owner's computer use the owner's `gh` login, which is admin.
 
-**Acceptance:** `main`'s ruleset requires a pull request and the `Gate` check, blocks force pushes and deletion, and lets only the admin role bypass it, for pull requests only. The README states this as its "How changes land" section, and each pull request's description names its method.
+**Acceptance:** `main`'s ruleset requires a pull request and the `Gate` check from GitHub Actions, blocks force pushes and deletion, and lets only the admin role bypass it, for pull requests only. The README states this as its "How changes land" section, and each pull request's description names its method.
 
-**Since:** 2026-12-01 · owner · agreed rewording
+**Since:** 2026-12-02 · owner · agreed rewording
 
 ### D-R08 · Languages
 
@@ -1876,7 +1876,7 @@ Text on each of the three containers takes the text colour; Material's error con
 - R04 · Stack: The shared module compiles for the Android and the JVM desktop targets.
 - R05 · Identity and licence: The manifest's `applicationId` is `com.hazia.medicall` and the repository root holds the GPL-3.0 `LICENSE`.
 - R06 · Public repository, private data: The publish check passes on every push, and a search of the tracked files finds none of the owner's medicine names or file names.
-- R07 · How changes land: `main`'s ruleset requires a pull request and the `Gate` check, blocks force pushes and deletion, and lets only the admin role bypass it, for pull requests only. The README states this as its "How changes land" section, and each pull request's description names its method.
+- R07 · How changes land: `main`'s ruleset requires a pull request and the `Gate` check from GitHub Actions, blocks force pushes and deletion, and lets only the admin role bypass it, for pull requests only. The README states this as its "How changes land" section, and each pull request's description names its method.
 - R08 · Languages: With the phone set to Italian once Italian ships, every string is Italian; with it set to English, no Italian bureaucracy label appears.
 - R09 · Test devices: Each phase's walk record names all three phones.
 - R10 · Encryption at rest: The database file and an attachment copied off the device do not open without the key; a restart does not ask for the passphrase again; a new database key sets the old database aside instead of deleting it.
