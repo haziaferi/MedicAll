@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.hazia.medicall.data.openEncryptedDatabase
 import com.hazia.medicall.data.ownLogRead
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -14,7 +15,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.json.JSONObject
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
@@ -195,7 +195,7 @@ class EncryptedDatabaseTest {
 
     /**
      * The encrypted file as schema 2 left it, built from the exported `2.json` (never by undoing the later versions
-     * by hand, which goes stale when a version is added), holding one profile and a trigger no version makes.
+     * by hand, which goes stale when a version is added), holding one profile, an app trigger and one no version makes.
      */
     private fun writeVersionTwo() {
         val schema = InstrumentationRegistry.getInstrumentation().context.assets
@@ -225,6 +225,8 @@ class EncryptedDatabaseTest {
                     "INSERT INTO profile(id, name, name_hlc, name_device, birth_date, kind, details_hlc, details_device, removed_at, removed_hlc, removed_device) " +
                         "VALUES ('p-old', 'Profile Old', 5, 'dev-old', '1990-01-01', 'person', 7, 'dev-old', NULL, 5, 'dev-old')"
                 )
+                // The triggers a version 2 open left, and one no version makes: an upgrade must not keep either.
+                exec("CREATE TRIGGER profile_outbox_update AFTER UPDATE ON profile BEGIN INSERT INTO sync_outbox(id, tbl) VALUES (NEW.id, 'profile'); END")
                 exec("CREATE TRIGGER old_sentinel AFTER UPDATE ON profile BEGIN SELECT 1; END")
                 exec("PRAGMA user_version = 2")
             }
