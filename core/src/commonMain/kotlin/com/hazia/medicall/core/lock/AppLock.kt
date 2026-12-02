@@ -41,8 +41,9 @@ class AppLock(
     /** The timeout chosen, one of [TIMEOUTS], in minutes; kept while the lock is off. For the settings screen. */
     val timeoutMinutes: Int get() = state.timeoutMinutes
 
-    /** Whether the fingerprint opens the lock too. For the settings screen. */
-    val fingerprintOn: Boolean get() = state.fingerprint
+    /** Whether the lock is on and opens with the fingerprint too: the lock screen offers it only then (SPEC:R119). */
+    val fingerprintOn: Boolean
+        @Synchronized get() = isOn && state.fingerprint
 
     /** True while the screens must ask for the PIN; a lock that is on starts locked. Read from any thread. */
     @Volatile

@@ -232,11 +232,16 @@ class AppLockTest {
         assertFailsWith<IllegalStateException> { l.unlockedByFingerprint() }
         assertTrue(l.isLocked)
         assertEquals(Verdict.Ok, l.unlock(pin))
+        assertFalse(l.fingerprintOn)
         l.setFingerprint(true)
+        assertTrue(l.fingerprintOn)
         l.onBackground(); now += 2 * MINUTE; l.onForeground()
         assertTrue(l.isLocked)
         l.unlockedByFingerprint()
         assertFalse(l.isLocked)
+        // A forgotten PIN removed: the fingerprint goes with it.
+        assertEquals(Verdict.Ok, l.removeForgottenPinIf { true })
+        assertFalse(l.fingerprintOn)
         assertFailsWith<IllegalStateException> { lock(LockState.OFF).setFingerprint(true) }
     }
 
