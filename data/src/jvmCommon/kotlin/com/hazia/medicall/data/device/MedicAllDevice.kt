@@ -62,14 +62,14 @@ class MedicAllDevice(
     fun core(folderId: String): MedicAllCore? = cores[folderId]
 
     /**
-     * Joins the sync folder at [folderUri] with [passphrase]. With [create], a folder with no key file gets one made
+     * Joins the sync folder at [folderUri] with [passphrase]. Only with [create] (false by default), a folder with no key file gets one made
      * from [passphrase] (a new sync folder, its passphrase typed twice); without it, such a folder is refused with
      * [com.hazia.medicall.core.crypto.Unlock.NoKeyFile] and nothing is written (a folder joined as one in use: its
      * data has not synced here yet, or it is the wrong folder). The folder is remembered only when the passphrase
      * opens it; a folder already joined throws an [IllegalStateException]. The caller still owns, and clears,
      * [passphrase].
      */
-    suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean = true): Opened = changes.withLock {
+    suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean = false): Opened = changes.withLock {
         registry.checkNew(folderUri)
         val candidate = JoinedFolder(Ids.new(), label, folderUri, backupUri = null)
         val opened = open(candidate, passphrase, create)

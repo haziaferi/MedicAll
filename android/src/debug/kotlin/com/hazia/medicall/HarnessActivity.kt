@@ -264,7 +264,7 @@ class HarnessActivity : Activity() {
                 if (typed.size < MIN_PASSPHRASE) return message("The passphrase needs at least $MIN_PASSPHRASE characters.")
                 work {
                     val p = need()
-                    val opened = runBlocking { p.device.join("Folder $label", uri.toString(), typed) }
+                    val opened = runBlocking { p.device.join("Folder $label", uri.toString(), typed, create = true) }
                     typed.fill(' ')
                     when (opened) {
                         is Opened.Ready -> { folderId = p.device.folders().last().id; profileId = null; "joined Folder $label" }

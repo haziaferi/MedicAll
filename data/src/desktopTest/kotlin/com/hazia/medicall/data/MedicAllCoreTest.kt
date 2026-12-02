@@ -65,7 +65,7 @@ class MedicAllCoreTest {
 
         /** What [MedicAllCore.open] gives for [phrase]. */
         fun open(phrase: CharArray): Opened = runBlocking {
-            MedicAllCore.open(db, folder, name, phrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), wall, ZoneOffset.UTC)
+            MedicAllCore.open(db, folder, name, phrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), wall, ZoneOffset.UTC, create = true)
         }
     }
 
@@ -191,12 +191,12 @@ class MedicAllCoreTest {
     fun noKeyIsMadeBeforeThePeersKeyFileArrives_SPEC_R109() {
         val folder = DirectorySyncFolder(syncRoot)
         folder.replace("devices/other-device/log-000001.jsonl", "an invented line\n".encodeToByteArray())
-        assertEquals(Unlock.KeyFileNotArrived, MedicAllCore.unlockOrCreate(folder, passphrase, "this-device"))
+        assertEquals(Unlock.KeyFileNotArrived, MedicAllCore.unlockOrCreate(folder, passphrase, "this-device", create = true))
         assertNull(folder.read("keys/keyinfo.json"), "no key file was made")
         // Its own directory alone is no peer: the device may make the key.
         val alone = DirectorySyncFolder(tmp.newFolder("alone").toPath())
         alone.replace("devices/this-device/log-000001.jsonl", "an invented line\n".encodeToByteArray())
-        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(alone, passphrase, "this-device"))
+        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(alone, passphrase, "this-device", create = true))
     }
 
     // SPEC:R109 SPEC:R110 without create, a folder with no key file is refused and no key is made from a passphrase typed once.
@@ -273,7 +273,7 @@ class MedicAllCoreTest {
     @Test
     fun wrongPassphraseDoesNotUnlock_SPEC_R109() {
         val folder = DirectorySyncFolder(syncRoot)
-        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(folder, passphrase, "A"))
+        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(folder, passphrase, "A", create = true))
         val before = syncRoot.resolve("keys/keyinfo.json").toFile().readBytes()
         assertEquals(Unlock.WrongPassphrase, MedicAllCore.unlockOrCreate(folder, "another-invented-phrase".toCharArray(), "B"))
         assertContentEquals(before, syncRoot.resolve("keys/keyinfo.json").toFile().readBytes())
@@ -350,7 +350,7 @@ class MedicAllCoreTest {
         val db = openMedicAllDatabase(File(dir, "medicall.db")).database.also { opened += it }
         val core = assertIs<Opened.Ready>(
             MedicAllCore.open(db, folder, "R", passphrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"),
-                recovered = true, ownLogRead = { said++ }),
+                recovered = true, ownLogRead = { said++ }, create = true),
         ).core
         assertEquals(0, said, "not before the first import")
         core.syncNow()

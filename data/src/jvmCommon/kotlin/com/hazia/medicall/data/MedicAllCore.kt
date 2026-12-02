@@ -362,7 +362,8 @@ class MedicAllCore private constructor(
          * clear its lasting mark of the recovery; until then every open passes [recovered] again.
          *
          * [create]: whether a folder with no key file may get one made from [passphrase] ([unlockOrCreate]); false
-         * for a folder joined as one already in use, or opened again, which only ever unlocks.
+         * (the default) for a folder joined as one already in use, or opened again, which only ever unlocks. Only a
+         * new sync folder, its passphrase typed twice, passes true.
          */
         suspend fun open(
             db: MedicAllDatabase,
@@ -375,7 +376,7 @@ class MedicAllCore private constructor(
             zone: ZoneId = ZoneId.systemDefault(),
             recovered: Boolean = false,
             ownLogRead: () -> Unit = {},
-            create: Boolean = true,
+            create: Boolean = false,
         ): Opened {
             val unlocked = when (val u = unlockOrCreate(folder, passphrase, device, create)) {
                 is Unlock.Unlocked -> u
@@ -396,11 +397,11 @@ class MedicAllCore private constructor(
          * writes here, so its key file is on its way, and a second key would only clash with it. That gives
          * [Unlock.KeyFileNotArrived]: wait for the sync and try again.
          *
-         * With [create] false no key is ever made: a folder with no key file gives [Unlock.NoKeyFile] and nothing is
+         * With [create] false (the default) no key is ever made: a folder with no key file gives [Unlock.NoKeyFile] and nothing is
          * written. Joining a folder already in use asks for its passphrase once, so a typo there must not become the
          * folder's key (SPEC:R109, SPEC:R110): only a new folder, its passphrase typed twice, makes one.
          */
-        fun unlockOrCreate(folder: SyncFolder, passphrase: CharArray, device: String, create: Boolean = true): Unlock {
+        fun unlockOrCreate(folder: SyncFolder, passphrase: CharArray, device: String, create: Boolean = false): Unlock {
             val keys = KeyFolder(folder)
             keys.settleConflicts()
             return when (val u = keys.unlock(passphrase)) {
