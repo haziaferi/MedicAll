@@ -95,13 +95,20 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         finished = true
     }
 
+    /**
+     * The device has not yet said whether first run resumes ([resume]): no step is drawn and the steps' actions wait,
+     * so a step tapped meanwhile is never overtaken by the resume.
+     */
+    var resuming by mutableStateOf(true)
+        private set
+
     init {
         resume()
     }
 
     /**
-     * First run joined its folder and was left before its last step (the app closed): on at its profile step. The
-     * steps before stay usable meanwhile; with nothing to resume, nothing changes.
+     * First run joined its folder and was left before its last step (the app closed): on at its profile step. With
+     * nothing to resume, first run starts at its purpose; [resuming] holds the steps until this has answered.
      */
     private fun resume() {
         scope.launch {
@@ -119,11 +126,14 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
                 throw e
             } catch (_: Exception) {
                 notice = Notice(FirstRunText.failed, isError = true)
+            } finally {
+                resuming = false
             }
         }
     }
 
     fun toFolder() {
+        if (resuming) return
         notice = null
         step = FirstRunStep.FOLDER
     }
@@ -139,7 +149,7 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
      */
     fun chooseFolder(how: FolderChoice) {
         val picker = gate.picker ?: return
-        if (picking || busy) return
+        if (picking || busy || resuming) return
         picking = true
         picker.pick { uri ->
             picking = false
@@ -212,10 +222,19 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
             date != null && !birthDateOk(date, today()) -> notice = Notice(FirstRunText.dateWrong, isError = true)
             else -> work {
                 gate.device.addProfile(id, trimmed, date)
-                notice = null
-                step = FirstRunStep.APP_LOCK
+                toAppLock()
             }
         }
+    }
+
+    /**
+     * On to the app lock step; with a PIN already set (first run again after every folder was left, or resumed after
+     * the PIN was set) a second one can't be set over it (SPEC:R11: it is changed in Settings), so first run ends here.
+     */
+    private suspend fun toAppLock() {
+        if (gate.device.lock.isOn) return finish()
+        notice = null
+        step = FirstRunStep.APP_LOCK
     }
 
     /** This device's "shown" switch for an existing profile (SPEC:R110). */
@@ -230,8 +249,7 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
     /** From the switches of an existing folder to the app lock step. */
     fun profilesDone() {
         if (busy) return
-        notice = null
-        step = FirstRunStep.APP_LOCK
+        work { toAppLock() }
     }
 
     /** Turns the app lock on with [pin] when [again] matches (SPEC:R11), then ends first run. Both arrays are cleared. */
@@ -243,7 +261,8 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         }
         again.fill('\u0000')
         work(pin) {
-            gate.device.lock.setPin(pin)
+            // A PIN set meanwhile (by a try that set it, then failed to finish) is kept, not set over.
+            if (!gate.device.lock.isOn) gate.device.lock.setPin(pin)
             finish()
         }
     }

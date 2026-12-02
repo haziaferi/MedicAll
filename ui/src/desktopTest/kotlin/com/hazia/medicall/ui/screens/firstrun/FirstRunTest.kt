@@ -55,10 +55,11 @@ class FirstRunTest {
     private fun gate(device: FakeDevice): Gate =
         Gate(device, io).also { it.attach(FakeFingerprint(), FolderPicker { done -> done(folderUri) }) }
 
-    /** Draws Root for a new gate on [device] and lets the device answer its start. */
+    /** Draws Root for a new gate on [device] and lets the device answer its start, then first run's resume check. */
     private fun ComposeUiTest.start(device: FakeDevice = FakeDevice(), large: Boolean = false): Gate {
         val gate = gate(device)
         if (large) setLargeFontContent { Root(gate) } else setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Root(gate) } }
+        deviceAnswers()
         deviceAnswers()
         return gate
     }
@@ -240,6 +241,7 @@ class FirstRunTest {
         assertTrue("setShownHere profile-b true" in device.calls)
 
         tap(FirstRunText.continueLabel)
+        deviceAnswers()
         tap(FirstRunText.notNow)
         deviceAnswers()
         assertFalse(device.calls.any { it.startsWith("addProfile") })
@@ -379,6 +381,7 @@ class FirstRunTest {
         device.folderList.clear()
         gate.refresh()
         deviceAnswers()
+        deviceAnswers()
         assertEquals(GateState.NeedsFolder, gate.state.value)
         onNodeWithText(FirstRunText.stepOf(1)).assertExists()
     }
@@ -403,6 +406,46 @@ class FirstRunTest {
         deviceAnswers()
         assertEquals(listOf("addProfile folder-1 Profile A null"), device.joinsAndAdds())
         assertFalse(device.firstRunPendingKept)
+        assertEquals(GateState.Ready, gate.state.value)
+        onNodeWithText("Profile A").assertExists()
+    }
+
+    // SPEC:R110 until the device has said whether first run resumes, no step is drawn: the purpose step's "Continue"
+    // can't be tapped and then be overtaken by the resume.
+    @Test
+    fun noStepUntilTheResumeCheckAnswers_SPEC_R110() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-1", "Folder A")
+            firstRunPendingKept = true
+        }
+        val gate = gate(device)
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Root(gate) } }
+        // The gate's start is answered; first run's resume check is not yet.
+        deviceAnswers()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        onNodeWithText(FirstRunText.continueLabel).assertDoesNotExist()
+        onNodeWithText(FirstRunText.stepOf(1)).assertDoesNotExist()
+        deviceAnswers()
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+    }
+
+    // SPEC:R11 a PIN already set (first run again after every folder was left, or resumed after the PIN was set): the
+    // PIN step is passed over, since a second PIN can't be set over it; it is changed in Settings.
+    @Test
+    fun pinAlreadySetSkipsThePinStep_SPEC_R11() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-1", "Folder A")
+            firstRunPendingKept = true
+            lock.setPin("4321".toCharArray())
+        }
+        val gate = start(device)
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        type(FirstRunTags.name, "Profile A")
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        onNodeWithText(FirstRunText.lockTitle).assertDoesNotExist()
+        assertFalse(device.firstRunPendingKept)
+        assertTrue(device.lock.isOn)
         assertEquals(GateState.Ready, gate.state.value)
         onNodeWithText("Profile A").assertExists()
     }
@@ -465,6 +508,7 @@ class FirstRunTest {
         val answers = mutableListOf<(String?) -> Unit>()
         val gate = Gate(device, io).also { it.attach(FakeFingerprint(), FolderPicker { done -> answers += done }) }
         setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Root(gate) } }
+        deviceAnswers()
         deviceAnswers()
         tap(FirstRunText.continueLabel)
         tap(FirstRunText.create)

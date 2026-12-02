@@ -132,6 +132,8 @@ class RootTest {
         val gate = Gate(FakeDevice(), io)
         show(gate)
         deviceAnswers()
+        // First run's resume check.
+        deviceAnswers()
         assertEquals(GateState.NeedsFolder, gate.state.value)
         assertEquals(null, gate.openProfile.value)
         onNodeWithText(FirstRunText.title).assertExists()

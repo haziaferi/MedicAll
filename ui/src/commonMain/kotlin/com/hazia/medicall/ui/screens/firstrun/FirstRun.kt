@@ -3,6 +3,7 @@ package com.hazia.medicall.ui.screens.firstrun
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -151,6 +152,8 @@ fun FirstRun(gate: Gate) {
     val state = remember(gate) { firstRunOf(gate) }
     // Gone from the screen while the gate has moved past first run (not a rotation, where it still needs a folder).
     DisposableEffect(state) { onDispose { if (gate.state.value != GateState.NeedsFolder) state.left() } }
+    // Until the device says whether first run resumes, the ground alone: no step to tap and then be overtaken.
+    if (state.resuming) return Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
     when (state.step) {
         FirstRunStep.PURPOSE -> PurposeStep(state)
         FirstRunStep.FOLDER -> FolderStep(gate, state)
