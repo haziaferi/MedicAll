@@ -40,11 +40,11 @@ fun Root(gate: Gate) {
     val state by gate.state.collectAsState()
     when (val s = state) {
         GateState.Starting -> Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
-        is GateState.Failed -> Failed(gate, s)
+        GateState.Failed -> Failed(gate)
         GateState.Locked -> LockScreen(gate)
         GateState.NeedsFolder -> FirstRun(gate)
         is GateState.NeedsPassphrase -> PassphraseStep(gate, s.folder)
-        GateState.Ready -> when (val top = gate.stack.last()) {
+        GateState.Ready -> when (val top = gate.stack.lastOrNull() ?: Screen.Home) {
             Screen.Home -> Home(gate)
             Screen.Settings -> Settings(gate)
             Screen.Profiles -> ProfileList(gate)

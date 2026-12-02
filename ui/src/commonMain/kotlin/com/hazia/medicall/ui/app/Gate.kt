@@ -1,10 +1,8 @@
 package com.hazia.medicall.ui.app
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +15,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.jvm.Synchronized
 
 /** Where the app stands, which decides what [Root] draws. */
 sealed interface GateState {
@@ -35,7 +34,7 @@ sealed interface GateState {
     data object Ready : GateState
 
     /** The device failed before the gate reached any other state: nothing is shown but the failure ([Failed]). */
-    data class Failed(val retry: Boolean = true) : GateState
+    data object Failed : GateState
 }
 
 /**
@@ -79,13 +78,20 @@ class Gate(
      */
     val bandShowsProfileName: StateFlow<Boolean> = _bandShowsProfileName.asStateFlow()
 
-    private val _stack = mutableStateListOf<Screen>(Screen.Home)
+    /**
+     * One state holding an immutable list, replaced whole by [changeStack]: written from the main thread and from [io]
+     * alike, it never conflicts and is never seen empty.
+     */
+    private var _stack: List<Screen> by mutableStateOf(listOf(Screen.Home))
 
     /**
      * The screens drawn while [GateState.Ready]: the top one is on screen, and the base (see [setBase]) at the bottom.
-     * Read in composition, it redraws as [push], [back] and [open] change it.
+     * Read in composition, it redraws as [push], [back], [open] and a refresh change it.
      */
     val stack: List<Screen> get() = _stack
+
+    /** The state reached by the last refresh that succeeded and found the lock open; see [refresh]. */
+    private var lastGood: GateState? = null
 
     var fingerprint: FingerprintPort? by mutableStateOf(null)
         private set
@@ -110,36 +116,37 @@ class Gate(
     }
 
     fun push(s: Screen) {
-        _stack.add(s)
+        changeStack { it + s }
     }
 
     /** Pops the top screen; false at the base, which back leaves to the system. */
     fun back(): Boolean {
-        if (_stack.size <= 1) return false
-        _stack.removeAt(_stack.lastIndex)
-        return true
+        var popped = false
+        changeStack {
+            popped = it.size > 1
+            if (popped) it.dropLast(1) else it
+        }
+        return popped
     }
 
     /** Opens profile [ref] and returns to its Home. */
     fun open(ref: ProfileRef) {
         _openProfile.value = ref
-        Snapshot.withMutableSnapshot {
-            _stack.clear()
-            _stack.add(Screen.Home)
-        }
+        changeStack { listOf(Screen.Home) }
+    }
+
+    /** Replaces the stack with [change] of it, one change at a time, so none is lost; the result is never empty. */
+    @Synchronized
+    private fun changeStack(change: (List<Screen>) -> List<Screen>) {
+        _stack = change(_stack).ifEmpty { listOf(Screen.Home) }
     }
 
     /**
      * Makes [base] the bottom of the stack: [Screen.Home] with a profile open, [Screen.Profiles] with none shown, or
-     * [Screen.SyncFolders] with every folder out of reach. A new base starts the stack again; one change, so no
-     * frame sees it empty.
+     * [Screen.SyncFolders] with every folder out of reach. A new base starts the stack again.
      */
     private fun setBase(base: Screen) {
-        if (_stack.firstOrNull() == base) return
-        Snapshot.withMutableSnapshot {
-            _stack.clear()
-            _stack.add(base)
-        }
+        changeStack { if (it.firstOrNull() == base) it else listOf(base) }
     }
 
     /**
@@ -148,9 +155,10 @@ class Gate(
      * folders ([DevicePort.start]).
      *
      * A closed lock wins over everything else, so no profile shows behind it (SPEC:R11): it is read at once, before
-     * the device is asked anything, and again just before each new state is set. A device call that fails keeps the
-     * last good state, or gives [GateState.Failed] when there is none yet; a failed start is tried again by the next
-     * refresh. A device error never ends the app.
+     * the device is asked anything, and again just before each new state is set. A device call that fails gives
+     * Locked while the lock is closed, otherwise the last good state (Ready, NeedsFolder or NeedsPassphrase), or
+     * [GateState.Failed] when there is none yet; a failed start is tried again by the next refresh. A device error
+     * never ends the app.
      */
     fun refresh() {
         if (device.lock.isLocked) _state.update { GateState.Locked }
@@ -161,13 +169,7 @@ class Gate(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    _state.update {
-                        when {
-                            device.lock.isLocked -> GateState.Locked
-                            it == GateState.Starting -> GateState.Failed()
-                            else -> it
-                        }
-                    }
+                    _state.update { if (device.lock.isLocked) GateState.Locked else lastGood ?: GateState.Failed }
                 }
             }
         }
@@ -204,6 +206,7 @@ class Gate(
         }
         // The lock may have closed while the device answered; the update re-reads it if the main thread wrote meanwhile.
         _state.update { if (device.lock.isLocked) GateState.Locked else next }
+        lastGood = next
     }
 
     /**

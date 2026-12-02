@@ -2,7 +2,9 @@ package com.hazia.medicall.ui.app
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -112,7 +114,8 @@ class RootTest {
         val gate = Gate(fake, io)
         setLargeFontContent { Root(gate) }
         deviceAnswers()
-        assertEquals(GateState.Failed(), gate.state.value)
+        assertEquals(GateState.Failed, gate.state.value)
+        onNodeWithText(FailedText.title).assert(isHeading())
         onNodeWithText(FailedText.words).assertExists()
         assertNoTextCut()
         onNodeWithText(profileName).assertDoesNotExist()

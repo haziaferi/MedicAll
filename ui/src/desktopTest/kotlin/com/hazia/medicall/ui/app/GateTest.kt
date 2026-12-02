@@ -1,6 +1,9 @@
 package com.hazia.medicall.ui.app
 
 import com.hazia.medicall.core.lock.LockState
+import com.hazia.medicall.core.lock.Verdict
+import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -43,7 +46,7 @@ class GateTest {
         lateinit var gate: Gate
         // start() fails: nothing crashes, and the gate says so.
         assertEquals(emptyList(), uncaught { gate = Gate(fake, io); io.run() })
-        assertEquals(GateState.Failed(), gate.state.value)
+        assertEquals(GateState.Failed, gate.state.value)
         // The next refresh tries start() again.
         gate.refresh()
         io.run()
@@ -77,11 +80,11 @@ class GateTest {
         }
         val gate = Gate(fake, io)
         io.run()
-        assertEquals(GateState.Failed(retry = true), gate.state.value)
+        assertEquals(GateState.Failed, gate.state.value)
         // Trying again and failing again stays Failed.
         gate.refresh()
         io.run()
-        assertEquals(GateState.Failed(), gate.state.value)
+        assertEquals(GateState.Failed, gate.state.value)
         // The third start() works.
         gate.refresh()
         io.run()
@@ -93,6 +96,63 @@ class GateTest {
         val lockedGate = Gate(locked, io)
         io.run()
         assertEquals(GateState.Locked, lockedGate.state.value)
+    }
+
+    @Test
+    fun failureAfterUnlockShowsFailedNotLock_SPEC_R11() {
+        val fake = device(FakeDevice.pinnedLock("1234")).apply {
+            addShownProfile("folder-a", "a", "Profile A")
+            startFailures = 2
+        }
+        val gate = Gate(fake, io)
+        io.run()
+        // The device fails while the lock is closed: the lock is shown.
+        assertEquals(GateState.Locked, gate.state.value)
+
+        // Unlocked, and the device fails again: the failure is shown, not a lock that is open.
+        assertEquals(Verdict.Ok, fake.lock.unlock("1234".toCharArray()))
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Failed, gate.state.value)
+
+        // The next try works.
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+
+        // After a good state, a failure while unlocked keeps it (Ready), and one while locked shows the lock.
+        fake.foldersFailures = 1
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+    }
+
+    @Test
+    fun stackChangesFromTwoThreadsNeverFailOrEmpty() {
+        val fake = device().apply { addShownProfile("folder-a", "a", "Profile A") }
+        val gate = Gate(fake, Dispatchers.IO)
+        val errors = ConcurrentLinkedQueue<Throwable>()
+        val threads = List(2) { t ->
+            Thread {
+                try {
+                    repeat(2_000) { i ->
+                        when ((i + t) % 4) {
+                            0 -> gate.push(Screen.Settings)
+                            1 -> gate.back()
+                            2 -> gate.open(ref("a"))
+                            else -> gate.refresh()
+                        }
+                        if (gate.stack.isEmpty()) error("the stack was empty")
+                    }
+                } catch (e: Throwable) {
+                    errors += e
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(emptyList(), errors.toList())
+        assertTrue(gate.stack.isNotEmpty())
     }
 
     @Test
