@@ -199,6 +199,21 @@ class MedicAllCoreTest {
         assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(alone, passphrase, "this-device"))
     }
 
+    // SPEC:R109 SPEC:R110 without create, a folder with no key file is refused and no key is made from a passphrase typed once.
+    @Test
+    fun noKeyIsMadeWithoutCreate_SPEC_R109() {
+        val empty = DirectorySyncFolder(tmp.newFolder("empty").toPath())
+        assertEquals(Unlock.NoKeyFile, MedicAllCore.unlockOrCreate(empty, passphrase, "this-device", create = false))
+        assertNull(empty.read("keys/keyinfo.json"), "no key file was made")
+        // A peer's directory still means its key file is on its way.
+        empty.replace("devices/other-device/log-000001.jsonl", "an invented line\n".encodeToByteArray())
+        assertEquals(Unlock.KeyFileNotArrived, MedicAllCore.unlockOrCreate(empty, passphrase, "this-device", create = false))
+        // A key that exists opens without create.
+        val made = DirectorySyncFolder(tmp.newFolder("made").toPath())
+        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(made, passphrase, "this-device", create = true))
+        assertIs<Unlock.Unlocked>(MedicAllCore.unlockOrCreate(made, passphrase, "other-device", create = false))
+    }
+
     // SPEC:R100 the phase 1 gate: passphrase, convergence, files, backup, restore and bin, through the one composition.
     @Test
     fun phaseOneWalk_SPEC_R100() = runBlocking {

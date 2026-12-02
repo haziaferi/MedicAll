@@ -33,6 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +98,10 @@ object FirstRunText {
     const val notArrived = "The key from your other device hasn't arrived yet. Let Syncthing finish, then try again."
     const val damaged = "This folder's key file can't be read. Nothing was changed."
     const val noKeyFile = "This folder has no key file. Choose the folder again."
+    const val noDataYet = "This folder has no MedicAll data yet. Nothing was written. Wait for Syncthing to bring it from your " +
+        "other device and try again, or go back and choose \u201cCreate a new sync folder\u201d."
+    const val noDataYetJoin = "This folder has no MedicAll data yet. Nothing was written. Wait for Syncthing to bring it " +
+        "from your other device, then try again."
     const val failed = "That didn't work. Nothing was lost; try again."
 
     const val profileTitle = "Your profile"
@@ -120,6 +126,7 @@ object FirstRunText {
     const val joinWords = "Choose the folder, then type its passphrase."
     const val chooseFolder = "Choose folder"
     fun reopenWords(label: String) = "Type the passphrase of $label. It may have been changed on another device."
+    const val notNowWords = "Not now leaves this folder shut. You can open it later from Sync folders."
     const val open = "Open"
 }
 
@@ -156,12 +163,20 @@ fun FirstRun(gate: Gate) {
 /**
  * The passphrase of sync folder [folder], which did not open (SPEC:R109); with no [folder], joining another one
  * (SPEC:R110), where the folder is chosen first and a visible "Back" leaves, since the screen has no band
- * (SPEC:R116). The passphrase is typed once. [onDone] runs once the folder opened, after the gate's refresh, on the
- * gate's IO dispatcher: it may set snapshot state, nothing bound to the main thread.
+ * (SPEC:R116). The passphrase is typed once, and a folder joined here never gets a key made from it (SPEC:R109).
+ * When the gate asks for [folder]'s passphrase, "Not now" leaves that folder shut and goes on to the others.
+ * [onDone] runs once the folder opened, after the gate has been asked to refresh (the refresh may still be running),
+ * on the gate's IO dispatcher: it may set snapshot state, nothing bound to the main thread.
  */
 @Composable
 fun PassphraseStep(gate: Gate, folder: FolderView?, onDone: () -> Unit = {}) {
     val state = remember(gate, folder) { PassphraseState(gate, folder) }
+    LaunchedEffect(state, gate.picker) { state.pickerChanged() }
+    val gateState by gate.state.collectAsState()
+    // Asked by the gate (not from Sync folders, which has its own way out): "Not now" is offered.
+    val asked = folder != null && (gateState as? GateState.NeedsPassphrase)?.folder?.id == folder.id
+    val notNow = { if (folder != null && !state.busy) gate.skipPassphrase(folder.id) }
+    SystemBack(enabled = asked, onBack = notNow)
     // One field per folder: a passphrase typed for one folder never stays for the next.
     val passphrase = remember(folder?.id) { TextFieldState() }
     val done by rememberUpdatedState(onDone)
@@ -177,13 +192,17 @@ fun PassphraseStep(gate: Gate, folder: FolderView?, onDone: () -> Unit = {}) {
             Body(FirstRunText.reopenWords(folder.label))
         } else {
             Body(FirstRunText.joinWords)
-            SecondaryButton(FirstRunText.chooseFolder, enabled = gate.picker != null && !state.busy) { state.chooseFolder() }
+            SecondaryButton(FirstRunText.chooseFolder, enabled = gate.picker != null && !state.busy && !state.picking) { state.chooseFolder() }
             state.folderName?.let { Body(FirstRunText.chosen(it)) }
         }
         SecretField(passphrase, FirstRunText.passphrase, FirstRunTags.passphrase, digits = false, revealable = true, last = true, onDone = send)
         if (!long) Hint(FirstRunText.atLeast)
         state.notice?.let { NoticeLine(it) }
         PrimaryButton(if (folder != null) FirstRunText.open else FirstRunText.continueLabel, enabled = canSend, onClick = send)
+        if (asked) {
+            SecondaryButton(FirstRunText.notNow, enabled = !state.busy, onClick = notNow)
+            Hint(FirstRunText.notNowWords)
+        }
     }
 }
 
@@ -197,8 +216,9 @@ private fun PurposeStep(state: FirstRunState) {
 
 @Composable
 private fun FolderStep(gate: Gate, state: FirstRunState) {
-    // The picker comes with the activity: while detached, the buttons wait for it.
-    val canPick = gate.picker != null
+    LaunchedEffect(state, gate.picker) { state.pickerChanged() }
+    // The picker comes with the activity: while detached, or while it is open, the buttons wait for it.
+    val canPick = gate.picker != null && !state.picking && !state.busy
     StepScreen(FirstRunText.folderTitle, FirstRunStep.FOLDER) {
         Body(FirstRunText.folderWords)
         PrimaryButton(FirstRunText.create, enabled = canPick) { state.chooseFolder(FolderChoice.CREATE) }
@@ -214,7 +234,8 @@ private fun CreateOrJoinPassphrase(state: FirstRunState) {
     val long = first.text.length >= MIN_PASSPHRASE
     val canSend = long && (!creating || again.text.isNotEmpty()) && !state.busy
     val send = { if (canSend) state.submitPassphrase(first.chars(), if (creating) again.chars() else null) }
-    StepScreen(FirstRunText.passphraseTitle, FirstRunStep.PASSPHRASE, back = { state.backToFolder() }) {
+    // Once joined (a retry after a later failure), there is no going back to another folder.
+    StepScreen(FirstRunText.passphraseTitle, FirstRunStep.PASSPHRASE, back = if (state.joined) null else ({ state.backToFolder() })) {
         Body(FirstRunText.chosen(state.folderName ?: FirstRunText.unnamedFolder))
         Body(FirstRunText.keepIt)
         SecretField(first, FirstRunText.passphrase, FirstRunTags.passphrase, digits = false, revealable = true, last = !creating, onDone = send)
@@ -285,11 +306,13 @@ private fun AppLockStep(state: FirstRunState) {
 
 /**
  * A screen without a band (SPEC:R116) on the ground: an optional "Back", then "Step n of 5" in Caption over [heading],
- * then [content]. It scrolls and rises above the keyboard, so the primary button is never under it.
+ * then [content]. It scrolls and rises above the keyboard, so the primary button is never under it. The system's Back
+ * does what the visible "Back" does, and nothing else here.
  */
 @Composable
 private fun StepScreen(heading: String, step: FirstRunStep?, back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = MedicAllTheme.colours
+    if (back != null) SystemBack(enabled = true, onBack = back)
     Column(
         Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.systemBars).imePadding()
             .verticalScroll(rememberScrollState()).padding(Space.screenMargin),

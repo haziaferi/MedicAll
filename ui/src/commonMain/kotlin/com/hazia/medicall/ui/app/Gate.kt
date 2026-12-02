@@ -22,7 +22,10 @@ sealed interface GateState {
     /** The device's folders are being swept and opened. */
     data object Starting : GateState
 
-    /** No sync folder is joined yet: first run (SPEC:R110). */
+    /**
+     * First run (SPEC:R110): no sync folder is joined yet, or first run joined one and has not finished
+     * ([DevicePort.firstRunPending]), so it resumes at its profile step instead of being skipped.
+     */
     data object NeedsFolder : GateState
 
     /** [folder] can be reached but did not open: its passphrase is asked for (SPEC:R109). */
@@ -90,6 +93,9 @@ class Gate(
      */
     val stack: List<Screen> get() = _stack
 
+    /** The folders whose passphrase the person put off ([skipPassphrase]): left shut until the process ends. */
+    private val skipped = MutableStateFlow<Set<String>>(emptySet())
+
     /** The state reached by the last refresh that succeeded and found the lock open; see [refresh]. */
     private var lastGood: GateState? = null
 
@@ -150,6 +156,15 @@ class Gate(
     }
 
     /**
+     * "Not now" on folder [folderId]'s passphrase (SPEC:R109): the folder stays shut, and the gate goes on to the other
+     * folders, as if it could not be reached; Sync folders can still open it. Asked again at the next start.
+     */
+    fun skipPassphrase(folderId: String) {
+        skipped.update { it + folderId }
+        refresh()
+    }
+
+    /**
      * Reads the device again and moves [state], [profiles] and [openProfile] to match: called after the app returns to
      * the foreground, an unlock, a change of the lock, and a change of a profile. The first call sweeps and opens the
      * folders ([DevicePort.start]).
@@ -181,9 +196,12 @@ class Gate(
             _state.update { GateState.Locked }
             return
         }
+        val skip = skipped.value
         val next = when {
             folders.isEmpty() -> GateState.NeedsFolder
-            else -> folders.firstOrNull { !it.open && it.reachable }?.let { GateState.NeedsPassphrase(it) } ?: GateState.Ready
+            else -> folders.firstOrNull { !it.open && it.reachable && it.id !in skip }?.let { GateState.NeedsPassphrase(it) }
+                // First run joined its folder and was left before its last step: it resumes (SPEC:R110).
+                ?: if (folders.any { it.open } && device.firstRunPending()) GateState.NeedsFolder else GateState.Ready
         }
         if (next == GateState.Ready) {
             if (folders.none { it.open }) {

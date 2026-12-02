@@ -31,6 +31,10 @@ kotlin {
             api(libs.compose.material3)
             api(libs.compose.components.resources)
         }
+        androidMain.dependencies {
+            // The system's Back on first run's steps (BackHandler), the same as their visible Back (SPEC:R110).
+            implementation(libs.androidx.activity.compose)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

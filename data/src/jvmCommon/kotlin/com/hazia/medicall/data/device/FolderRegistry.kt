@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -27,9 +28,15 @@ data class JoinedFolder(val id: String, val label: String, val folderUri: String
 
 /**
  * Everything the device keeps apart from the folders' databases: the folders it joins, its app lock (SPEC:R11) and
- * its [look], light or dark and the device palette (SPEC:R114), which no folder and no backup holds.
+ * its [look], light or dark and the device palette (SPEC:R114), which no folder and no backup holds; and whether first
+ * run is under way and not finished ([firstRunPending], SPEC:R110).
  */
-data class DeviceSettings(val folders: List<JoinedFolder>, val lock: LockState, val look: DeviceLook = DeviceLook.DEFAULT) {
+data class DeviceSettings(
+    val folders: List<JoinedFolder>,
+    val lock: LockState,
+    val look: DeviceLook = DeviceLook.DEFAULT,
+    val firstRunPending: Boolean = false,
+) {
     fun encode(): ByteArray = buildJsonObject {
         put("v", JsonPrimitive(1))
         put("folders", JsonArray(folders.map { f ->
@@ -45,6 +52,7 @@ data class DeviceSettings(val folders: List<JoinedFolder>, val lock: LockState, 
             put("lightDark", JsonPrimitive(look.lightDark.id))
             put("palette", JsonPrimitive(look.palette.id))
         })
+        put("firstRunPending", JsonPrimitive(firstRunPending))
     }.toString().encodeToByteArray()
 
     companion object {
@@ -57,6 +65,7 @@ data class DeviceSettings(val folders: List<JoinedFolder>, val lock: LockState, 
          * [LockState.UNREADABLE] (written back after a set-aside) reads whole: it is still closed, and the file that
          * did not read is already kept aside. The look's light/dark setting and palette each read on their own:
          * missing (a file from before the look) or not read, each is [DeviceLook.DEFAULT]'s, and the file is still whole.
+         * [firstRunPending] missing (a file from before it) or not read is false, and the file is still whole.
          */
         fun decode(bytes: ByteArray?): Decoded {
             if (bytes == null) return Decoded(EMPTY, whole = true)
@@ -85,7 +94,8 @@ data class DeviceSettings(val folders: List<JoinedFolder>, val lock: LockState, 
                 lookPart("lightDark")?.let(LightDark::byId) ?: DeviceLook.DEFAULT.lightDark,
                 lookPart("palette")?.let(Palette::byId) ?: DeviceLook.DEFAULT.palette,
             )
-            return Decoded(DeviceSettings(folders, lock, look), whole)
+            val firstRunPending = runCatching { o["firstRunPending"]?.jsonPrimitive?.boolean }.getOrNull() ?: false
+            return Decoded(DeviceSettings(folders, lock, look, firstRunPending), whole)
         }
 
         private val UNREADABLE_LOCK = Json.parseToJsonElement(LockState.UNREADABLE.encode().decodeToString())
@@ -148,6 +158,13 @@ class FolderRegistry(private val file: SealedFile) {
     @Synchronized fun look(): DeviceLook = settings.look
 
     @Synchronized fun saveLook(look: DeviceLook) = save(settings.copy(look = look))
+
+    /** Whether first run is under way and not finished (SPEC:R110). */
+    @Synchronized fun firstRunPending(): Boolean = settings.firstRunPending
+
+    @Synchronized fun saveFirstRunPending(on: Boolean) {
+        if (settings.firstRunPending != on) save(settings.copy(firstRunPending = on))
+    }
 
     private fun change(id: String, block: (JoinedFolder) -> JoinedFolder) {
         require(settings.folders.any { it.id == id }) { "no joined folder $id" }

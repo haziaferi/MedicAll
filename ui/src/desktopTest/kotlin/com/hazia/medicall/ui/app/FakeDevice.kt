@@ -1,5 +1,6 @@
 package com.hazia.medicall.ui.app
 
+import com.hazia.medicall.core.crypto.Unlock
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.LockState
 import com.hazia.medicall.core.lock.Verdict
@@ -74,13 +75,34 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
         return folderList.toList()
     }
 
-    override suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opening {
+    /** Folder URIs with no key file yet: a join without create is refused there, as the device refuses it. */
+    val keyless = mutableSetOf<String>()
+
+    /** The create flag of each [join], in order. */
+    val joinCreates = mutableListOf<Boolean>()
+
+    /** First run's flag as the device keeps it ([DevicePort.firstRunPending]). */
+    var firstRunPendingKept = false
+
+    override suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean): Opening {
         calls += "join $label $folderUri"
+        joinCreates += create
         passphrasesSeen += passphrase.concatToString()
         passphraseArrays += passphrase
+        if (!create && folderUri in keyless) return Opening.Refused(Unlock.NoKeyFile)
         val result = joinResult
-        if (result == Opening.Ready) addFolder("folder-${folderList.size + 1}", label)
+        if (result == Opening.Ready) {
+            keyless -= folderUri
+            addFolder("folder-${folderList.size + 1}", label)
+        }
         return result
+    }
+
+    override fun firstRunPending(): Boolean = firstRunPendingKept
+
+    override suspend fun setFirstRunPending(on: Boolean) {
+        calls += "setFirstRunPending $on"
+        firstRunPendingKept = on
     }
 
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening {

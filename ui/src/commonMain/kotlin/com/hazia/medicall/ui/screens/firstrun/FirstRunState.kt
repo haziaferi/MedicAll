@@ -37,6 +37,10 @@ data class Notice(val words: String, val isError: Boolean)
  *
  * Device calls run on the gate's IO dispatcher. One holder lives per gate ([firstRunOf]), outside composition, so a
  * rotation keeps the step and a folder joined is not joined twice; it ends with [finished].
+ *
+ * The device keeps that first run is under way ([com.hazia.medicall.ui.app.DevicePort.firstRunPending]) from just
+ * before the folder is joined until the last step is passed: the gate keeps first run on screen meanwhile, and a holder
+ * made after the app was closed resumes at the profile step of the folder joined.
  */
 class FirstRunState internal constructor(private val gate: Gate, private val today: () -> String = ::todayIso) {
     private val scope = CoroutineScope(SupervisorJob() + gate.io)
@@ -57,6 +61,10 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
     var busy by mutableStateOf(false)
         private set
 
+    /** The folder picker is open: Create and Join wait, so a second picker never replaces the first's answer. */
+    var picking by mutableStateOf(false)
+        private set
+
     var notice: Notice? by mutableStateOf(null)
         private set
 
@@ -66,18 +74,53 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
 
     private var joinedFolderId: String? = null
 
+    /**
+     * The device joined the folder: a retry after a later failure goes on from there instead of joining again, and the
+     * passphrase step has no way back to the folder step.
+     */
+    var joined by mutableStateOf(false)
+        private set
+
     /** First run is over: the gate has been asked to move on, or it moved on by itself ([left]). Written on IO too. */
     @Volatile
     internal var finished = false
         private set
 
     /**
-     * The gate left first run on its own, as a refresh on return to the foreground does once a folder is joined: this
-     * holder is done, so a later first run (every folder left) starts again instead of resuming at a stale step.
-     * Provisional: keeping first run on screen across such a refresh needs the gate's help (refinement list).
+     * The gate left first run (the last step passed, or every folder left from elsewhere): this holder is done, so a
+     * later first run starts again instead of resuming at a stale step. While first run is unfinished the gate keeps it
+     * on screen ([com.hazia.medicall.ui.app.DevicePort.firstRunPending]).
      */
     internal fun left() {
         finished = true
+    }
+
+    init {
+        resume()
+    }
+
+    /**
+     * First run joined its folder and was left before its last step (the app closed): on at its profile step. The
+     * steps before stay usable meanwhile; with nothing to resume, nothing changes.
+     */
+    private fun resume() {
+        scope.launch {
+            try {
+                if (!gate.device.firstRunPending()) return@launch
+                val folder = gate.device.folders().lastOrNull { it.open } ?: return@launch
+                val profiles = gate.device.profiles().filter { it.ref.folderId == folder.id }
+                joined = true
+                joinedFolderId = folder.id
+                folderName = folder.label
+                existing = profiles
+                notice = null
+                step = FirstRunStep.PROFILE
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notice = Notice(FirstRunText.failed, isError = true)
+            }
+        }
     }
 
     fun toFolder() {
@@ -85,15 +128,21 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         step = FirstRunStep.FOLDER
     }
 
-    /** Back to the folder step from the passphrase step, before anything is written. */
+    /** Back to the folder step from the passphrase step, before anything is joined. */
     fun backToFolder() {
-        if (step == FirstRunStep.PASSPHRASE && !busy) toFolder()
+        if (step == FirstRunStep.PASSPHRASE && !busy && !joined) toFolder()
     }
 
-    /** Opens the picker for [how]; a folder chosen moves on to its passphrase. Nothing happens while detached. */
+    /**
+     * Opens the picker for [how]; a folder chosen moves on to its passphrase. Nothing happens while detached, or while a
+     * picker is already open.
+     */
     fun chooseFolder(how: FolderChoice) {
         val picker = gate.picker ?: return
+        if (picking || busy) return
+        picking = true
         picker.pick { uri ->
+            picking = false
             if (uri != null) {
                 choice = how
                 folderUri = uri
@@ -105,8 +154,18 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
     }
 
     /**
-     * Joins the picked folder with [passphrase]; on [FolderChoice.CREATE] only when [again] matches it. Both arrays are
-     * cleared here. Refused, the step stays with the reason in words, and nothing is written.
+     * The picker changed (the activity was made again): one left open with the old activity may never answer, so Create
+     * and Join no longer wait for it.
+     */
+    fun pickerChanged() {
+        picking = false
+    }
+
+    /**
+     * Joins the picked folder with [passphrase]; on [FolderChoice.CREATE] only when [again] matches it, and only then may
+     * the device make the folder's key. Joining one in use never makes a key: a folder with no key file is refused
+     * (SPEC:R109). Both arrays are cleared here. Refused, the step stays with the reason in words, and nothing is
+     * written. Once joined, a retry after a later failure goes on to the profile step without joining again.
      */
     fun submitPassphrase(passphrase: CharArray, again: CharArray?) {
         val uri = folderUri
@@ -117,19 +176,25 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         }
         again?.fill('\u0000')
         val label = folderName ?: FirstRunText.unnamedFolder
+        val create = choice == FolderChoice.CREATE
         work(passphrase) {
-            val before = gate.device.folders().map { it.id }.toSet()
-            when (val opened = gate.device.join(label, uri, passphrase)) {
-                is Opening.Refused -> notice = refusal(opened.reason)
-                Opening.Ready -> {
-                    val folders = gate.device.folders()
-                    val id = (folders.firstOrNull { it.id !in before } ?: folders.lastOrNull { it.label == label })?.id
-                    joinedFolderId = id
-                    existing = gate.device.profiles().filter { it.ref.folderId == id }
-                    notice = null
-                    step = FirstRunStep.PROFILE
+            if (!joined) {
+                // Kept before the join, so a first run left after it resumes (SPEC:R110).
+                gate.device.setFirstRunPending(true)
+                when (val opened = gate.device.join(label, uri, passphrase, create)) {
+                    is Opening.Refused -> {
+                        notice = refusal(opened.reason, joining = true)
+                        return@work
+                    }
+                    Opening.Ready -> joined = true
                 }
             }
+            // First run starts with no folder joined: the one there now is the one just joined.
+            val id = gate.device.folders().lastOrNull()?.id
+            joinedFolderId = id
+            existing = gate.device.profiles().filter { it.ref.folderId == id }
+            notice = null
+            step = FirstRunStep.PROFILE
         }
     }
 
@@ -186,10 +251,12 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
     /** "Not now": no PIN (SPEC:R11); ends first run. */
     fun skipPin() {
         if (busy) return
-        finish()
+        work { finish() }
     }
 
-    private fun finish() {
+    /** First run is over: the device forgets it was under way, and the gate moves on to the profile. */
+    private suspend fun finish() {
+        gate.device.setFirstRunPending(false)
         finished = true
         gate.refresh()
     }
@@ -232,6 +299,10 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
         private set
     var busy by mutableStateOf(false)
         private set
+
+    /** The folder picker is open: "Choose folder" waits, so a second picker never replaces the first's answer. */
+    var picking by mutableStateOf(false)
+        private set
     var notice: Notice? by mutableStateOf(null)
         private set
 
@@ -240,7 +311,10 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
 
     fun chooseFolder() {
         val picker = gate.picker ?: return
+        if (picking || busy) return
+        picking = true
         picker.pick { uri ->
+            picking = false
             if (uri != null) {
                 folderUri = uri
                 folderName = folderName(uri)
@@ -249,7 +323,16 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
         }
     }
 
-    /** Opens [folder] again, or joins the picked one, with [passphrase], which is cleared here; then the gate moves on. */
+    /** See [FirstRunState.pickerChanged]. */
+    fun pickerChanged() {
+        picking = false
+    }
+
+    /**
+     * Opens [folder] again, or joins the picked one as a folder in use (no key is ever made: SPEC:R109), with
+     * [passphrase], which is cleared here; then the gate is asked to refresh and [onDone] runs. The refresh runs on its
+     * own: [onDone] may run before it has finished.
+     */
     fun submit(passphrase: CharArray, onDone: () -> Unit = {}) {
         if (busy || !ready || passphrase.size < MIN_PASSPHRASE) return passphrase.fill('\u0000')
         val uri = folderUri
@@ -257,9 +340,12 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
         busy = true
         scope.launch {
             try {
-                val opened = if (folder != null) gate.device.reopen(folder.id, passphrase) else gate.device.join(label, uri!!, passphrase)
+                val opened = if (folder != null) gate.device.reopen(folder.id, passphrase) else gate.device.join(label, uri!!, passphrase, create = false)
                 when (opened) {
-                    is Opening.Refused -> notice = refusal(opened.reason)
+                    // Joined from Sync folders, where no new folder is offered: only the wait is said.
+                    is Opening.Refused -> notice =
+                        if (folder == null && opened.reason == Unlock.NoKeyFile) Notice(FirstRunText.noDataYetJoin, isError = false)
+                        else refusal(opened.reason)
                     Opening.Ready -> {
                         notice = null
                         // Joined from Settings: back where the person came from; the profiles show on Profiles.
@@ -280,12 +366,16 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
     }
 }
 
-/** What a folder that did not open says, in words (SPEC:R122: the error colour only for what went wrong). */
-internal fun refusal(reason: Unlock): Notice = when (reason) {
+/**
+ * What a folder that did not open says, in words (SPEC:R122: the error colour only for what went wrong). [joining]: a
+ * folder joined as one in use, where no key file means its data has not synced here yet (or it is the wrong folder):
+ * a wait, in the text colour, with the way to start a new folder instead.
+ */
+internal fun refusal(reason: Unlock, joining: Boolean = false): Notice = when (reason) {
     Unlock.WrongPassphrase -> Notice(FirstRunText.wrongPassphrase, isError = true)
     Unlock.KeyFileNotArrived -> Notice(FirstRunText.notArrived, isError = false)
     Unlock.Damaged -> Notice(FirstRunText.damaged, isError = true)
-    Unlock.NoKeyFile -> Notice(FirstRunText.noKeyFile, isError = true)
+    Unlock.NoKeyFile -> if (joining) Notice(FirstRunText.noDataYet, isError = false) else Notice(FirstRunText.noKeyFile, isError = true)
     is Unlock.Unlocked -> Notice(FirstRunText.failed, isError = true)
 }
 

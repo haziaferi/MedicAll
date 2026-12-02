@@ -90,7 +90,7 @@ class MedicAllDeviceTest {
         /** Databases open now, by folder id: none is left open by an open that was not Ready. */
         val openNow: Set<String> get() = databases.keys
 
-        private suspend fun open(f: JoinedFolder, passphrase: CharArray): Opened {
+        private suspend fun open(f: JoinedFolder, passphrase: CharArray, create: Boolean): Opened {
             check(f.label !in broken) { "the grant of ${f.label} was revoked" }
             // As a shell does: a folder opened again keeps its database open and builds a new core over it.
             val existing = databases[f.id]
@@ -99,6 +99,7 @@ class MedicAllDeviceTest {
             val result = com.hazia.medicall.data.MedicAllCore.open(
                 db, syncFolder(f), name, passphrase,
                 DirectoryBlobStore(work.toPath().resolve("blobs")), File(work, "work"), System::currentTimeMillis, ZoneOffset.UTC,
+                create = create,
             )
             if (existing == null) {
                 if (result is Opened.Ready) databases[f.id] = db else db.close()
@@ -110,6 +111,27 @@ class MedicAllDeviceTest {
     private fun snapshot(vararg roots: Path): Map<String, List<Byte>> = roots.flatMap { root ->
         Files.walk(root).use { s -> s.filter { it.isRegularFile() }.toList() }.map { it.toString() to it.readBytes().toList() }
     }.toMap()
+
+    // SPEC:R109 SPEC:R110 a folder joined as one in use never gets a key from a passphrase typed once: with no key file
+    // (its data not synced here yet, or the wrong folder) the join is refused and nothing is written or remembered.
+    @Test
+    fun joiningAFolderInUseNeverMakesItsKey_SPEC_R109() = runBlocking {
+        val phone = Phone("phone-1")
+        val one = phone.device()
+        val before = snapshot(folderA)
+        val refused = assertIs<Opened.Refused>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = false))
+        assertEquals(Unlock.NoKeyFile, refused.reason)
+        assertNull(DirectorySyncFolder(folderA).read("keys/keyinfo.json"), "no key file was made")
+        assertEquals(before, snapshot(folderA), "nothing was written to the folder")
+        assertTrue(one.folders().isEmpty(), "the folder is not remembered")
+        assertTrue(phone.openNow.isEmpty(), "no database stays open")
+
+        // Made as a new folder, its key exists; joined from another device as one in use, it opens.
+        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        val two = Phone("phone-2").device()
+        assertIs<Opened.Ready>(two.join("Folder A", folderA.toString(), passA.toCharArray(), create = false))
+        Unit
+    }
 
     @Test
     fun aDeviceInOnlyFolderBHoldsNothingOfFolderA_SPEC_R110() = runBlocking {

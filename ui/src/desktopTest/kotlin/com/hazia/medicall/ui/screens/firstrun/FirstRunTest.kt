@@ -141,6 +141,12 @@ class FirstRunTest {
         tap(FirstRunText.notNow)
         deviceAnswers()
         assertEquals(listOf("join Folder A $folderUri", "addProfile folder-1 Profile A null"), device.joinsAndAdds())
+        // Only a new folder, its passphrase typed twice, may have its key made (SPEC:R109).
+        assertEquals(listOf(true), device.joinCreates)
+        // First run was kept as under way from before the join until its last step.
+        assertEquals(listOf("setFirstRunPending true", "setFirstRunPending false"), device.calls.filter { it.startsWith("setFirstRun") })
+        assertTrue(device.calls.indexOf("setFirstRunPending true") < device.calls.indexOf("join Folder A $folderUri"))
+        assertFalse(device.firstRunPendingKept)
         assertEquals(GateState.Ready, gate.state.value)
         onNodeWithText("Profile A").assertExists()
         onNodeWithText(FirstRunText.title).assertDoesNotExist()
@@ -349,16 +355,27 @@ class FirstRunTest {
     }
 
     @Test
-    fun refreshMidwayEndsFirstRunAndALaterOneStartsAgain_SPEC_R110() = runComposeUiTest {
+    fun refreshMidwayKeepsFirstRunAtItsStep_SPEC_R110() = runComposeUiTest {
         val device = FakeDevice()
         val gate = start(device)
         createFolder()
         onNodeWithText(FirstRunText.stepOf(4)).assertExists()
-        // The app returns from the background: the gate finds the folder and moves on (provisional, refinement list).
+        // The app returns from the background: the folder is joined, but first run is not finished, so it stays.
         gate.refresh()
         deviceAnswers()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+        type(FirstRunTags.name, "Profile A")
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        gate.refresh()
+        deviceAnswers()
+        onNodeWithText(FirstRunText.stepOf(5)).assertExists()
+        tap(FirstRunText.notNow)
+        deviceAnswers()
         assertEquals(GateState.Ready, gate.state.value)
-        // Every folder left later: first run starts at the purpose again, not at the stale profile step.
+
+        // Every folder left later: first run starts at the purpose again, not at a stale step.
         device.folderList.clear()
         gate.refresh()
         deviceAnswers()
@@ -366,17 +383,166 @@ class FirstRunTest {
         onNodeWithText(FirstRunText.stepOf(1)).assertExists()
     }
 
+    // SPEC:R110 the app closed after the folder was joined (system Back, another app, the process ended): the next
+    // start resumes first run at the profile step of that folder, then the PIN step, instead of skipping them.
+    @Test
+    fun unfinishedFirstRunResumesAtTheProfileStep_SPEC_R110() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-1", "Folder A")
+            firstRunPendingKept = true
+        }
+        val gate = start(device)
+        deviceAnswers()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+        type(FirstRunTags.name, "Profile A")
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        onNodeWithText(FirstRunText.stepOf(5)).assertExists()
+        tap(FirstRunText.notNow)
+        deviceAnswers()
+        assertEquals(listOf("addProfile folder-1 Profile A null"), device.joinsAndAdds())
+        assertFalse(device.firstRunPendingKept)
+        assertEquals(GateState.Ready, gate.state.value)
+        onNodeWithText("Profile A").assertExists()
+    }
+
+    // SPEC:R109 SPEC:R110 "Join one you already use" never makes the folder's key from a passphrase typed once: a folder
+    // with no key file is refused, nothing is written, and the way to wait or start a new folder is said.
+    @Test
+    fun joinNeverMakesTheKey_SPEC_R109() = runComposeUiTest {
+        val device = FakeDevice().apply { keyless += folderUri }
+        val gate = start(device)
+        toPassphrase(FirstRunText.join)
+        type(FirstRunTags.passphrase, passphrase)
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        assertEquals(listOf(false), device.joinCreates)
+        assertTrue(device.folderList.isEmpty(), "nothing joined")
+        onNodeWithText(FirstRunText.noDataYet).assertExists()
+        // A wait (or the wrong folder), not a typing mistake: the text colour (SPEC:R122).
+        assertEquals(Notice(FirstRunText.noDataYet, isError = false), firstRunOf(gate).notice)
+        onNodeWithText(FirstRunText.stepOf(3)).assertExists()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+
+        // Back to the folder step, "Create a new sync folder": typed twice, the key may be made.
+        tap(FirstRunText.back)
+        tap(FirstRunText.create)
+        type(FirstRunTags.passphrase, passphrase)
+        type(FirstRunTags.passphraseAgain, passphrase)
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        assertEquals(listOf(false, true), device.joinCreates)
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+    }
+
+    // SPEC:R109 joining another folder from Sync folders never makes a key either.
+    @Test
+    fun joinAnotherFolderNeverMakesTheKey_SPEC_R109() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            addShownProfile("folder-a", "profile-a", "Profile A")
+            keyless += folderUri
+        }
+        val gate = start(device)
+        gate.push(Screen.Settings)
+        gate.push(Screen.JoinFolder)
+        waitForIdle()
+        tap(FirstRunText.chooseFolder)
+        type(FirstRunTags.passphrase, passphrase)
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        assertEquals(listOf(false), device.joinCreates)
+        onNodeWithText(FirstRunText.noDataYetJoin).assertExists()
+        assertEquals(1, device.folderList.size)
+        assertEquals(listOf<Screen>(Screen.Home, Screen.Settings, Screen.JoinFolder), gate.stack)
+    }
+
+    // A second tap while the picker is open opens no second picker, whose answer would replace the first's.
+    @Test
+    fun createAndJoinWaitWhileThePickerIsOpen() = runComposeUiTest {
+        val device = FakeDevice()
+        val answers = mutableListOf<(String?) -> Unit>()
+        val gate = Gate(device, io).also { it.attach(FakeFingerprint(), FolderPicker { done -> answers += done }) }
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Root(gate) } }
+        deviceAnswers()
+        tap(FirstRunText.continueLabel)
+        tap(FirstRunText.create)
+        onNodeWithText(FirstRunText.create).assertIsNotEnabled()
+        onNodeWithText(FirstRunText.join).assertIsNotEnabled()
+        // Even a call that gets past the buttons opens no second picker.
+        firstRunOf(gate).chooseFolder(FolderChoice.JOIN)
+        assertEquals(1, answers.size)
+        answers.single()(folderUri)
+        waitForIdle()
+        onNodeWithText(FirstRunText.stepOf(3)).assertExists()
+        assertEquals(FolderChoice.CREATE, firstRunOf(gate).choice)
+        onNodeWithTag(FirstRunTags.passphraseAgain).assertExists()
+
+        // A picker closed with no folder: the buttons are back.
+        tap(FirstRunText.back)
+        tap(FirstRunText.join)
+        answers.last()(null)
+        waitForIdle()
+        onNodeWithText(FirstRunText.join).assertIsEnabled()
+    }
+
+    // SPEC:R110 a failure after the device joined the folder: the retry goes on to the profile step without joining
+    // again (which the device would refuse as already joined), and the folder step is no longer offered.
+    @Test
+    fun retryAfterJoinGoesOnWithoutJoiningAgain_SPEC_R110() = runComposeUiTest {
+        val device = FakeDevice().apply { profilesFailures = 1 }
+        val gate = start(device)
+        toPassphrase(FirstRunText.create)
+        type(FirstRunTags.passphrase, passphrase)
+        type(FirstRunTags.passphraseAgain, passphrase)
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        onNodeWithText(FirstRunText.failed).assertExists()
+        onNodeWithText(FirstRunText.stepOf(3)).assertExists()
+        onNodeWithText(FirstRunText.back).assertDoesNotExist()
+        assertEquals(1, device.folderList.size)
+
+        tap(FirstRunText.continueLabel)
+        deviceAnswers()
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+        assertEquals(listOf("join Folder A $folderUri"), device.joinsAndAdds())
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+    }
+
+    // SPEC:R109 a folder whose passphrase the person does not know can be put off: it stays shut, and the gate goes on.
+    @Test
+    fun reopenCanBePutOff_SPEC_R109() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-a", "Folder A", open = false)
+            addFolder("folder-b", "Folder B")
+            addShownProfile("folder-b", "profile-b", "Profile B")
+        }
+        val gate = start(device)
+        onNodeWithText(FirstRunText.reopenWords("Folder A")).assertExists()
+        onNodeWithText(FirstRunText.notNowWords).assertExists()
+        tap(FirstRunText.notNow)
+        deviceAnswers()
+        assertEquals(GateState.Ready, gate.state.value)
+        onNodeWithText("Profile B").assertExists()
+        assertFalse(device.calls.any { it.startsWith("reopen") })
+    }
+
     @Test
     fun passphraseStepCallsOnDoneOnlyWhenOpened_SPEC_R109() = runComposeUiTest {
         val device = FakeDevice().apply {
-            addFolder("folder-a", "Folder A", open = false)
+            addFolder("folder-a", "Folder A", open = false, reachable = false)
+            addFolder("folder-b", "Folder B")
             reopenResult = Opening.Refused(Unlock.WrongPassphrase)
         }
         val gate = gate(device)
         var done = 0
         // As Sync folders draws it inline after "Check folder now" said UnlockAgain.
-        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { PassphraseStep(gate, device.folderList.single()) { done++ } } }
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { PassphraseStep(gate, device.folderList.first()) { done++ } } }
         deviceAnswers()
+        // Not asked by the gate (Ready): Sync folders has its own way out, so no "Not now" here.
+        assertEquals(GateState.Ready, gate.state.value)
+        onNodeWithText(FirstRunText.notNow).assertDoesNotExist()
         type(FirstRunTags.passphrase, passphrase)
         tap(FirstRunText.open)
         deviceAnswers()
