@@ -441,3 +441,11 @@ Filled in by Tasks 3–7. These are the provisional choices to revisit before ve
 - the passphrase-change flow and its fresh backups (R109);
 - leaving a folder, releasing its URI permission;
 - `androidx.biometric` in place of the platform prompt.
+
+## Progress
+
+- Plan fixes before Task 1 (2026-12-02): `Gate` gets the activity ports through `attach`/`detach`; the relock test drives `AppLock` through its clock; Task 2's `MedicAllApp.makeDevice()` and `TestMedicAllApp` seam.
+- Task 1: implemented — commit 5ddec5e on `claude/phase-2b-task-1` — `:ui:desktopTest --tests '*app.*'` → 8 passed; full Gate BUILD SUCCESSFUL, speccheck exit 0. Implementer's doubt carried into review: Task 5 has no way to set the open profile (`Gate.openProfile` is read-only).
+- Task 1 review (Opus): needs fixes. H1 the gate stayed Ready for one device call after a relock (R11); H2 a device exception crashed the app or left it blank. Fix round 1 started, also taking M3 (no composable calls the device; Gate owns `profiles`), M4 (cut detector self-test, node bounds), M5 (R116's condition built in the Gate), M6 (test dispatcher), L8, L9, and `Gate.open(ref)` for Task 5. Left open: L7 secret-scan heuristic, L10 `refresh()` in `init`, L11 Placeholder in Root.kt, L12 JoinFolder has no back arrow (Task 3 decides).
+- Task 1 fix round 1: done — commits 232a827, 9ce6ef9 (`Gate.device`/`io` made `internal` for the screens' state holders) — `:ui:desktopTest` green, full Gate green. Re-review: all findings fixed, no new Critical or High. Two new Lows taken at once (a lock-state write race, R11; a lost `open` tap), as `MutableStateFlow.update`. Lows left open: errors swallowed with no trace (a later task shows the stuck `Starting` state); `ScreenAssertsTest` inside `ScreenAsserts.kt`; the synchronous `isLocked` read in `refresh()` (a `@Volatile` read, accepted).
+- Task 1: done — commits 5ddec5e..48508cb, PR #21 — full Gate BUILD SUCCESSFUL, speccheck 0/0/0 (rerun by the runner).
