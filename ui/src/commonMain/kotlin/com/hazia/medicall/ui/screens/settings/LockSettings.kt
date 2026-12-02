@@ -303,6 +303,7 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
             return
         }
         val fingerprint = gate.fingerprint
+        val fingerprintWasOn = fingerprintOn
         act {
             val verdict = try {
                 withContext(gate.io) {
@@ -324,8 +325,10 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
                 pin.fill(ZERO)
             }
             // Turning the lock off turns its fingerprint off too: the key goes with it, apart from the verdict, so a
-            // key that stays is said as such and never as "nothing was changed".
-            val keyKept = form == Form.TURN_OFF && verdict == Verdict.Ok && fingerprint != null && !forgetKey(fingerprint)
+            // key that stays is said as such and never as "nothing was changed". With no fingerprint port at hand (no
+            // activity attached) a key made while the fingerprint was on can't be removed now: that is said too.
+            val keyKept = form == Form.TURN_OFF && verdict == Verdict.Ok &&
+                if (fingerprint != null) !forgetKey(fingerprint) else fingerprintWasOn
             message = when (verdict) {
                 null -> Message(LockSettingsText.somethingWentWrong, error = true)
                 Verdict.Ok -> {
@@ -356,7 +359,9 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
     fun chooseFingerprint(on: Boolean) = act {
         val port = gate.fingerprint ?: return@act
         if (on) {
-            if (attempt { port.enroll(); lock.setFingerprint(true) }) message = null
+            if (!attempt { port.enroll() }) return@act
+            // The key is made: when the lock can't keep the fingerprint on, the key goes again, so none is left unused.
+            if (attempt { lock.setFingerprint(true) }) message = null else forgetKey(port)
         } else if (attempt { lock.setFingerprint(false) }) {
             message = if (forgetKey(port)) null else Message(LockSettingsText.fingerprintKeyKept, error = true)
         }

@@ -50,6 +50,17 @@ class SettingsTest {
     }
 
     @Test
+    fun doubleTapOpensTheScreenOnce() = runComposeUiTest {
+        val gate = Gate(FakeDevice(), io).apply { push(Screen.Settings) }
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Settings(gate) } }
+        waitForIdle()
+        onNodeWithText(SettingsText.syncFolders).performClick()
+        onNodeWithText(SettingsText.syncFolders).performClick()
+        waitForIdle()
+        assertEquals(listOf(Screen.Home, Screen.Settings, Screen.SyncFolders), gate.stack)
+    }
+
+    @Test
     fun noTextCutAt200Percent_SPEC_R115() = runComposeUiTest {
         val gate = Gate(FakeDevice(), io).apply { push(Screen.Settings) }
         setLargeFontContent { Settings(gate) }

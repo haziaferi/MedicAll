@@ -145,6 +145,24 @@ class SyncFoldersTest {
     }
 
     @Test
+    fun doubleTapsOpenOnce() = runComposeUiTest {
+        var picks = 0
+        val gate = gate()
+        // The system picker is still in front: it has not answered.
+        gate.attach(FakeFingerprint(), FolderPicker { picks++ })
+        show(gate)
+        answer()
+        onNodeWithText(SyncFoldersText.chooseBackup).performClick()
+        onNodeWithText(SyncFoldersText.chooseBackup).performClick()
+        waitForIdle()
+        assertEquals(1, picks)
+        onNodeWithText(SyncFoldersText.join).performClick()
+        onNodeWithText(SyncFoldersText.join).performClick()
+        waitForIdle()
+        assertEquals(listOf(Screen.Home, Screen.Settings, Screen.SyncFolders, Screen.JoinFolder), gate.stack)
+    }
+
+    @Test
     fun backupFolderHiddenWithoutPicker() = runComposeUiTest {
         show(gate())
         answer()

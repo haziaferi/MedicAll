@@ -55,12 +55,20 @@ object SettingsText {
 fun Settings(gate: Gate) {
     SettingsScreen(gate, SettingsText.title) {
         Column {
-            SettingsRow(SettingsText.profiles, MedicAllIcons.Phosphor.List) { gate.push(Screen.Profiles) }
-            SettingsRow(SettingsText.syncFolders, MedicAllIcons.Phosphor.ArrowsClockwise) { gate.push(Screen.SyncFolders) }
-            SettingsRow(SettingsText.appLock, MedicAllIcons.Phosphor.Lock) { gate.push(Screen.LockSettings) }
-            SettingsRow(SettingsText.about, MedicAllIcons.Phosphor.Info) { gate.push(Screen.About) }
+            SettingsRow(SettingsText.profiles, MedicAllIcons.Phosphor.List) { gate.pushFrom(Screen.Settings, Screen.Profiles) }
+            SettingsRow(SettingsText.syncFolders, MedicAllIcons.Phosphor.ArrowsClockwise) { gate.pushFrom(Screen.Settings, Screen.SyncFolders) }
+            SettingsRow(SettingsText.appLock, MedicAllIcons.Phosphor.Lock) { gate.pushFrom(Screen.Settings, Screen.LockSettings) }
+            SettingsRow(SettingsText.about, MedicAllIcons.Phosphor.Info) { gate.pushFrom(Screen.Settings, Screen.About) }
         }
     }
+}
+
+/**
+ * Opens [to] only while [from] is the screen on top: a second tap that lands before the screen changes (a double tap)
+ * opens nothing more, so one Back always returns to [from].
+ */
+internal fun Gate.pushFrom(from: Screen, to: Screen) {
+    if (stack.lastOrNull() == from) push(to)
 }
 
 /** A row of the list: a target of 48 dp or more, an icon, the words and a caret; one button for screen readers. */

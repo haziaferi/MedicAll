@@ -16,6 +16,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.Palette
+import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.FakeDevice
 import com.hazia.medicall.ui.app.FakeFingerprint
 import com.hazia.medicall.ui.app.FolderPicker
@@ -140,6 +141,47 @@ class LockSettingsTest {
         assertFalse(fake.lock.isOn)
         assertFalse(fingerprint.enrolled)
         onNodeWithText(LockSettingsText.off).assertExists()
+    }
+
+    @Test
+    fun turnOffWithoutFingerprintPortSaysKeyKept_SPEC_R11() = runComposeUiTest {
+        lockOn()
+        fake.lock.setFingerprint(true)
+        // No activity attached: the fingerprint port is gone, so its key can't be removed now.
+        val gate = gate()
+        show(gate)
+        answer()
+        onNodeWithText(LockSettingsText.turnOff).performClick()
+        waitForIdle()
+        type(LockSettingsText.currentPinTag, "2468")
+        onNodeWithText(LockSettingsText.turnOffConfirm).performClick()
+        answer()
+        assertFalse(fake.lock.isOn)
+        onNodeWithText(LockSettingsText.fingerprintKeyNotForgotten).assertExists()
+    }
+
+    @Test
+    fun fingerprintKeyForgottenWhenTurningOnFails_SPEC_R11() = runComposeUiTest {
+        var failSave = false
+        val lock = AppLock(FakeDevice.pinnedLock("2468"), { 0L }) { if (failSave) error("disk full (scripted)") }
+        lock.unlock("2468".toCharArray())
+        val device = object : DevicePort by fake {
+            override val lock = lock
+        }
+        val fingerprint = FakeFingerprint()
+        val gate = Gate(device, io).apply {
+            push(Screen.Settings)
+            push(Screen.LockSettings)
+            attach(fingerprint, FolderPicker { it(null) })
+        }
+        show(gate)
+        answer()
+        failSave = true
+        onNodeWithTag(LockSettingsText.fingerprintTag).performClick()
+        answer()
+        assertFalse(lock.fingerprintOn)
+        assertFalse(fingerprint.enrolled)
+        onNodeWithText(LockSettingsText.somethingWentWrong).assertExists()
     }
 
     @Test

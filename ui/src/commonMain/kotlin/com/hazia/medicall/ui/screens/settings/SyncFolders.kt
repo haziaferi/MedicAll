@@ -91,6 +91,8 @@ fun SyncFolders(gate: Gate) {
     val now = LocalTimeNow.current
     val holder = remember(gate) { SyncFoldersHolder(gate, scope, now) }
     LaunchedEffect(holder) { holder.load() }
+    // A new picker (the activity made again): one left open with the old activity may never answer.
+    LaunchedEffect(holder, gate.picker) { holder.pickerChanged() }
 
     val unlocking = holder.unlocking
     if (unlocking != null) {
@@ -106,7 +108,7 @@ fun SyncFolders(gate: Gate) {
     SettingsScreen(gate, SyncFoldersText.title) {
         for (folder in holder.folders) FolderCard(gate, holder, folder)
         Column(Modifier.padding(horizontal = Space.screenMargin)) {
-            SecondaryButton(SyncFoldersText.join) { gate.push(Screen.JoinFolder) }
+            SecondaryButton(SyncFoldersText.join) { gate.pushFrom(Screen.SyncFolders, Screen.JoinFolder) }
         }
     }
 }
@@ -124,7 +126,7 @@ private fun FolderCard(gate: Gate, holder: SyncFoldersHolder, folder: FolderView
             // Not a live region: it is the folder's standing state, read with the card, not announced on every visit.
             IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.unreachable, c.text)
             Text(folder.label, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
-            PrimaryButton(SyncFoldersText.chooseAgain) { gate.push(Screen.JoinFolder) }
+            PrimaryButton(SyncFoldersText.chooseAgain) { gate.pushFrom(Screen.SyncFolders, Screen.JoinFolder) }
             return@Column
         }
         Text(folder.label, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
@@ -151,7 +153,7 @@ private fun FolderCard(gate: Gate, holder: SyncFoldersHolder, folder: FolderView
         // Choosing a folder needs the activity's picker: hidden while none is attached.
         val picker = gate.picker
         if (picker != null) {
-            SecondaryButton(SyncFoldersText.chooseBackup, enabled = !holder.busy) { holder.chooseBackup(folder) }
+            SecondaryButton(SyncFoldersText.chooseBackup, enabled = !holder.busy && !holder.picking) { holder.chooseBackup(folder) }
         }
         SecondaryButton(SyncFoldersText.backUpNow, enabled = folder.backupChosen && !holder.busy) { holder.backUpNow(folder) }
     }
@@ -229,9 +231,21 @@ internal class SyncFoldersHolder(
         notes[folder.id] = FolderNote.NeedsPassphrase
     }
 
+    /** The folder picker is open: "Choose backup folder" waits, so a second picker never opens over the first. */
+    var picking: Boolean by mutableStateOf(false)
+        private set
+
+    /** See [picking]: a new picker frees "Choose backup folder" from one that may never answer. */
+    fun pickerChanged() {
+        picking = false
+    }
+
     fun chooseBackup(folder: FolderView) {
         val picker = gate.picker ?: return
+        if (picking || busy) return
+        picking = true
         picker.pick { uri ->
+            picking = false
             if (uri != null) {
                 act {
                     device { setBackupFolder(folder.id, uri) }
