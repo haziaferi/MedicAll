@@ -52,6 +52,9 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     var foldersFailures = 0
     var profilesFailures = 0
 
+    /** Runs once inside the next [profiles] call, after it has read the list and before it answers. */
+    var whileProfilesAnswer: (() -> Unit)? = null
+
     fun addFolder(id: String, label: String, open: Boolean = true, reachable: Boolean = true): FolderView =
         FolderView(id, label, open, reachable, backupChosen = false).also { folderList += it }
 
@@ -92,7 +95,10 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     override suspend fun profiles(): List<ProfileView> {
         calls += "profiles"
         if (profilesFailures > 0) { profilesFailures--; throw IllegalStateException("profiles failed (scripted)") }
-        return profileList.toList()
+        val answer = profileList.toList()
+        // What happens elsewhere while the device answers (the lock closing, a tap), once.
+        whileProfilesAnswer?.also { whileProfilesAnswer = null }?.invoke()
+        return answer
     }
 
     override suspend fun addProfile(folderId: String, name: String, birthDate: String?): String {

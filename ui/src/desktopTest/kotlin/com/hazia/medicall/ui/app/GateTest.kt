@@ -92,6 +92,26 @@ class GateTest {
     }
 
     @Test
+    fun lockClosingWhileDeviceAnswersEndsLocked_SPEC_R11() {
+        val fake = device().apply { addShownProfile("folder-a", "a", "Profile A") }
+        fake.lock.setPin("1234".toCharArray())
+        val gate = Gate(fake, io)
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+
+        // The app comes back past the timeout while a refresh is reading the profiles.
+        fake.whileProfilesAnswer = {
+            fake.lock.onBackground()
+            fake.clock += 60_000L
+            fake.lock.onForeground()
+            gate.refresh()
+        }
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Locked, gate.state.value)
+    }
+
+    @Test
     fun hiddenOpenProfileMovesToNextShown_SPEC_R110() {
         val fake = device().apply {
             addShownProfile("folder-a", "a", "Profile A")

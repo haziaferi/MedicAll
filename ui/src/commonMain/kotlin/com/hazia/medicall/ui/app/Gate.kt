@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -131,7 +132,7 @@ class Gate(
      * last state (a failed start is tried again by the next refresh), so a device error never ends the app.
      */
     fun refresh() {
-        if (device.lock.isLocked) _state.value = GateState.Locked
+        if (device.lock.isLocked) _state.update { GateState.Locked }
         scope.launch {
             refreshing.withLock {
                 try {
@@ -139,7 +140,7 @@ class Gate(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (device.lock.isLocked) _state.value = GateState.Locked
+                    if (device.lock.isLocked) _state.update { GateState.Locked }
                 }
             }
         }
@@ -148,7 +149,7 @@ class Gate(
     private suspend fun update() {
         val folders = if (started) device.folders() else device.start().also { started = true }
         if (device.lock.isLocked) {
-            _state.value = GateState.Locked
+            _state.update { GateState.Locked }
             return
         }
         val next = when {
@@ -160,10 +161,11 @@ class Gate(
             val now = device.profiles()
             _profiles.value = now
             _bandShowsProfileName.value = now.count { it.shown } >= 2
-            _openProfile.value = stillOpen(_openProfile.value, before, now)
+            // An update, so a profile opened meanwhile (open) is judged, not overwritten.
+            _openProfile.update { stillOpen(it, before, now) }
         }
-        // The lock may have closed while the device answered.
-        _state.value = if (device.lock.isLocked) GateState.Locked else next
+        // The lock may have closed while the device answered; the update re-reads it if the main thread wrote meanwhile.
+        _state.update { if (device.lock.isLocked) GateState.Locked else next }
     }
 
     /**
