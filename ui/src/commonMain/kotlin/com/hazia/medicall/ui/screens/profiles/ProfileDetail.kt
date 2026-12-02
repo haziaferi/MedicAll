@@ -116,25 +116,32 @@ private fun Details(gate: Gate, actions: ProfileActions, p: ProfileView) {
     val birthDate = remember(ref) { TextFieldState(p.birthDate.orEmpty()) }
     var nameMissing by remember(ref) { mutableStateOf(false) }
     var dateRefused by remember(ref) { mutableStateOf(false) }
+    // What the fields held when filled or last saved: only a field the person changed is written, so a rename synced
+    // from another device meanwhile is not written back over.
+    var savedName by remember(ref) { mutableStateOf(p.name.trim()) }
+    var savedDate by remember(ref) { mutableStateOf(p.birthDate.orEmpty().trim()) }
 
     ProfileFields(name, birthDate, nameMissing, dateRefused)
     FocusRingTarget { m ->
         Button(
             onClick = {
                 val newName = name.text.toString().trim()
-                val date = BirthDateEntry.of(birthDate.text.toString())
-                nameMissing = newName.isEmpty()
-                dateRefused = date == BirthDateEntry.Refused
-                if (!nameMissing && !dateRefused) {
-                    val newDate = (date as? BirthDateEntry.Date)?.iso
-                    if (newName != p.name || newDate != p.birthDate) {
-                        actions.change {
-                            if (newName != p.name) rename(ref, newName)
-                            if (newDate != p.birthDate) setBirthDate(ref, newDate)
-                        }
+                val dateText = birthDate.text.toString().trim()
+                val nameChanged = newName != savedName
+                val dateChanged = dateText != savedDate
+                val date = BirthDateEntry.of(dateText)
+                nameMissing = nameChanged && newName.isEmpty()
+                dateRefused = dateChanged && date == BirthDateEntry.Refused
+                if (!nameMissing && !dateRefused && (nameChanged || dateChanged)) {
+                    savedName = newName
+                    savedDate = dateText
+                    actions.change {
+                        if (nameChanged) rename(ref, newName)
+                        if (dateChanged) setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
                     }
                 }
             },
+            enabled = !actions.busy,
             modifier = m,
             shape = MedicAllComponents.buttonShape,
             colors = MedicAllComponents.buttonColours(),
@@ -170,6 +177,7 @@ private fun Details(gate: Gate, actions: ProfileActions, p: ProfileView) {
                     // Back to the list once it is in the bin, unless the person has already moved on.
                     actions.change(done = { if (gate.stack.lastOrNull() == here) gate.back() }) { moveToBin(ref) }
                 },
+                enabled = !actions.busy,
                 modifier = m,
                 shape = MedicAllComponents.buttonShape,
                 colors = MedicAllComponents.secondaryButtonColours(),

@@ -203,6 +203,26 @@ class ProfilesTest {
     }
 
     @Test
+    fun doubleTapAddsOneProfile_SPEC_R14() = runComposeUiTest {
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            addShownProfile("folder-a", "profile-a", "Profile A")
+        }
+        val gate = Gate(fake, io)
+        showRoot(gate)
+        settle(io)
+        gate.push(Screen.Profiles)
+        gate.push(Screen.NewProfile("folder-a"))
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile B")
+        // The second tap comes before the device has answered the first.
+        onNodeWithText(NewProfileText.add).performScrollTo().performClick()
+        onNodeWithText(NewProfileText.add).performClick()
+        settle(io)
+        assertEquals(listOf("addProfile folder-a Profile B null"), fake.changes())
+    }
+
+    @Test
     fun newProfileNeedsAName_SPEC_R14() = runComposeUiTest {
         val fake = FakeDevice().apply {
             addFolder("folder-a", "Folder A")

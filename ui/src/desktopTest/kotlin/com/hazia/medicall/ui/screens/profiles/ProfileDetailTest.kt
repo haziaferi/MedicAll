@@ -122,6 +122,19 @@ class ProfileDetailTest {
     }
 
     @Test
+    fun saveKeepsARenameFromAnotherDevice_SPEC_R14() = runComposeUiTest {
+        val gate = onDetailOfA()
+        // Another device renames the profile while its detail is open here.
+        fake.profileList[0] = fake.profileList[0].copy(name = "Profile A renamed")
+        gate.refresh()
+        settle(io)
+        // Here only the birth date changes: the name is not written back.
+        birthDate("2014-03-25")
+        assertEquals(listOf("setBirthDate profile-a 2014-03-25"), fake.changes())
+        assertEquals("Profile A renamed", fake.profileList[0].name)
+    }
+
+    @Test
     fun remindersSwitchIsPerDevice_SPEC_R110() = runComposeUiTest {
         onDetailOfA()
         onNodeWithText(ProfileDetailText.thisDeviceOnly).assertExists()

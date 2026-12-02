@@ -72,6 +72,7 @@ fun NewProfile(gate: Gate, folderId: String) {
                             }
                         }
                     },
+                    enabled = !actions.busy,
                     modifier = m,
                     shape = MedicAllComponents.buttonShape,
                     colors = MedicAllComponents.buttonColours(),

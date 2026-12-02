@@ -40,6 +40,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.jvm.Synchronized
 import org.jetbrains.compose.resources.painterResource
 
 object ProfileFieldsText {
@@ -67,20 +70,41 @@ internal class ProfileActions(private val gate: Gate) {
     var folders by mutableStateOf<List<FolderView>>(emptyList())
         private set
 
+    /** One change at a time, in the order tapped, so two quick taps never write the same profile at once. */
+    private val changing = Mutex()
+
+    /** Whether a change is still on its way to the device: the screens' buttons wait, so a double tap adds nothing twice. */
+    var busy by mutableStateOf(false)
+        private set
+    private var pending = 0
+
     /** Runs [change] on the device, then [done] if it succeeded, then refreshes the gate. */
     fun change(done: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
         failed = false
+        setPending(+1)
         scope.launch {
             try {
-                gate.device.change()
-                done()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                failed = true
+                changing.withLock {
+                    try {
+                        gate.device.change()
+                        done()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                    }
+                }
+                gate.refresh()
+            } finally {
+                setPending(-1)
             }
-            gate.refresh()
         }
+    }
+
+    @Synchronized
+    private fun setPending(by: Int) {
+        pending += by
+        busy = pending > 0
     }
 
     fun loadFolders() {
