@@ -40,7 +40,12 @@ sealed interface GateState {
  *
  * Provisional (phase 2b thin pass, owner 2026-12-02): the open profile is not kept across starts.
  */
-class Gate(private val device: DevicePort, private val io: CoroutineDispatcher) {
+class Gate(
+    /** The device: the screens' state holders call it, on [io]; composables must not. */
+    internal val device: DevicePort,
+    /** The dispatcher for device calls: the screens' state holders use it; composables must not call the device. */
+    internal val io: CoroutineDispatcher,
+) {
     private val scope = CoroutineScope(SupervisorJob() + io)
 
     /** One refresh at a time, so an older one never overwrites a newer one's result. */
