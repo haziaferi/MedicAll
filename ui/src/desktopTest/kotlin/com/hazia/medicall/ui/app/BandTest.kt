@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** The band of SPEC:R116: the screen's title, or the open profile's name first once two profiles are shown. */
+/** How the band draws what it is given (SPEC:R116); when it is given a name is the gate's rule, tested in [GateTest]. */
 @OptIn(ExperimentalTestApi::class)
 class BandTest {
 
@@ -36,11 +36,11 @@ class BandTest {
     }
 
     @Test
-    fun oneShownProfileShowsTitle_SPEC_R116() = runComposeUiTest {
+    fun withoutNameShowsTitleInTitleRole() = runComposeUiTest {
         lateinit var title: TextStyle
         setLargeFontContent {
             title = MedicAllTheme.type.title
-            // One shown profile: the screen passes no name, and the band reads the screen's title alone.
+            // No name passed: the band reads the screen's title alone.
             Band("Medicines and the daily log", profileName = null, onBack = null, onSettings = null)
         }
         val shown = onNodeWithText("Medicines and the daily log", useUnmergedTree = true)
@@ -50,7 +50,7 @@ class BandTest {
     }
 
     @Test
-    fun twoShownProfilesPutNameFirst_SPEC_R116() = runComposeUiTest {
+    fun nameTakesTitleLineAndTitleMovesToCaption() = runComposeUiTest {
         lateinit var title: TextStyle
         lateinit var caption: TextStyle
         setLargeFontContent {

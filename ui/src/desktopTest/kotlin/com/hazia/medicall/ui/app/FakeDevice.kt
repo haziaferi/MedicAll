@@ -5,6 +5,9 @@ import com.hazia.medicall.core.lock.LockState
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.DeviceLook
 import com.hazia.medicall.core.look.Palette
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlin.coroutines.CoroutineContext
 
 /**
  * A [DevicePort] for the screens' tests: folders and profiles held in lists the test fills, and each call's result
@@ -41,6 +44,14 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     /** The passphrases passed in, as they were when they arrived (the caller clears its own copy afterwards). */
     val passphrasesSeen = mutableListOf<String>()
 
+    /** The passphrase arrays themselves, so a test can check the caller zeroed them after the call. */
+    val passphraseArrays = mutableListOf<CharArray>()
+
+    /** How many of the next [start], [folders] and [profiles] calls throw, as a device error would. */
+    var startFailures = 0
+    var foldersFailures = 0
+    var profilesFailures = 0
+
     fun addFolder(id: String, label: String, open: Boolean = true, reachable: Boolean = true): FolderView =
         FolderView(id, label, open, reachable, backupChosen = false).also { folderList += it }
 
@@ -50,17 +61,20 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
 
     override suspend fun start(): List<FolderView> {
         calls += "start"
+        if (startFailures > 0) { startFailures--; throw IllegalStateException("start failed (scripted)") }
         return folderList.toList()
     }
 
     override fun folders(): List<FolderView> {
         calls += "folders"
+        if (foldersFailures > 0) { foldersFailures--; throw IllegalStateException("folders failed (scripted)") }
         return folderList.toList()
     }
 
     override suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opening {
         calls += "join $label $folderUri"
         passphrasesSeen += passphrase.concatToString()
+        passphraseArrays += passphrase
         val result = joinResult
         if (result == Opening.Ready) addFolder("folder-${folderList.size + 1}", label)
         return result
@@ -69,6 +83,7 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening {
         calls += "reopen $folderId"
         passphrasesSeen += passphrase.concatToString()
+        passphraseArrays += passphrase
         val result = reopenResult
         if (result == Opening.Ready) replaceFolder(folderId) { it.copy(open = true) }
         return result
@@ -76,6 +91,7 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
 
     override suspend fun profiles(): List<ProfileView> {
         calls += "profiles"
+        if (profilesFailures > 0) { profilesFailures--; throw IllegalStateException("profiles failed (scripted)") }
         return profileList.toList()
     }
 
@@ -143,6 +159,7 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
         calls += "removeForgottenPin"
         val typed = passphrase.concatToString()
         passphrasesSeen += typed
+        passphraseArrays += passphrase
         return lock.removeForgottenPinIf { typed in passphrases }
     }
 
@@ -195,6 +212,26 @@ class FakeFingerprint(var isAvailable: Boolean = true) : FingerprintPort {
             Answer.PASSED -> passed()
             Answer.NOT_PASSED -> notPassed(notPassedWords)
             Answer.LOST -> lost()
+        }
+    }
+}
+
+/**
+ * The gate's IO dispatcher in tests: work queues until the test calls [run], so the order of a test's steps is
+ * explicit (what is drawn before the device answers, and after).
+ */
+class StepDispatcher : CoroutineDispatcher() {
+    private val queue = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        synchronized(queue) { queue.addLast(block) }
+    }
+
+    /** Runs everything queued, including what that work queues in turn. */
+    fun run() {
+        while (true) {
+            val next = synchronized(queue) { queue.removeFirstOrNull() } ?: return
+            next.run()
         }
     }
 }

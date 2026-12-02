@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -34,13 +34,13 @@ sealed interface GateState {
 
 /**
  * The app's gate, made once and kept as long as the process: what the device's state lets the screens show
- * ([state]), the open profile ([openProfile]) and the stack of screens ([stack]). [device] is called only on [io].
- * The ports bound to an activity ([fingerprint], [picker]) come with [attach] and go with [detach]; while detached
- * they are null, and screens hide what needs them.
+ * ([state]), the open profile ([openProfile]), the profiles ([profiles]) and the stack of screens ([stack]). The
+ * device is called only on [io], never from a composable. The ports bound to an activity ([fingerprint], [picker])
+ * come with [attach] and go with [detach]; while detached they are null, and screens hide what needs them.
  *
  * Provisional (phase 2b thin pass, owner 2026-12-02): the open profile is not kept across starts.
  */
-class Gate(val device: DevicePort, val io: CoroutineDispatcher) {
+class Gate(private val device: DevicePort, private val io: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + io)
 
     /** One refresh at a time, so an older one never overwrites a newer one's result. */
@@ -52,11 +52,29 @@ class Gate(val device: DevicePort, val io: CoroutineDispatcher) {
 
     private val _openProfile = MutableStateFlow<ProfileRef?>(null)
 
-    /** The profile the screens show: the first shown one at start, kept while it stays shown. */
+    /** The profile the screens show: the first shown one at start, kept while it stays shown (SPEC:R110). */
     val openProfile: StateFlow<ProfileRef?> = _openProfile.asStateFlow()
 
-    /** The screens drawn while [GateState.Ready]: the top one is on screen, and [Screen.Home] is always at the bottom. */
-    val stack: SnapshotStateList<Screen> = mutableStateListOf(Screen.Home)
+    private val _profiles = MutableStateFlow<List<ProfileView>>(emptyList())
+
+    /** The profiles of the open folders, shown here or not, none in the bin; as of the last [refresh]. */
+    val profiles: StateFlow<List<ProfileView>> = _profiles.asStateFlow()
+
+    private val _bandShowsProfileName = MutableStateFlow(false)
+
+    /**
+     * Whether the band leads with the open profile's name: two or more profiles are shown on the device, not hidden
+     * and not in the bin (SPEC:R116). The profile list and device settings ignore it.
+     */
+    val bandShowsProfileName: StateFlow<Boolean> = _bandShowsProfileName.asStateFlow()
+
+    private val _stack = mutableStateListOf<Screen>(Screen.Home)
+
+    /**
+     * The screens drawn while [GateState.Ready]: the top one is on screen, and [Screen.Home] is always at the bottom.
+     * Read in composition, it redraws as [push], [back] and [open] change it.
+     */
+    val stack: List<Screen> get() = _stack
 
     var fingerprint: FingerprintPort? by mutableStateOf(null)
         private set
@@ -81,37 +99,77 @@ class Gate(val device: DevicePort, val io: CoroutineDispatcher) {
     }
 
     fun push(s: Screen) {
-        stack.add(s)
+        _stack.add(s)
     }
 
     /** Pops the top screen; false at [Screen.Home], which back leaves to the system. */
     fun back(): Boolean {
-        if (stack.size <= 1) return false
-        stack.removeAt(stack.lastIndex)
+        if (_stack.size <= 1) return false
+        _stack.removeAt(_stack.lastIndex)
         return true
     }
 
+    /** Opens profile [ref] and returns to its Home. */
+    fun open(ref: ProfileRef) {
+        _openProfile.value = ref
+        _stack.clear()
+        _stack.add(Screen.Home)
+    }
+
     /**
-     * Reads the device again and moves [state] and [openProfile] to match: called after the app returns to the
-     * foreground, an unlock, a change of the lock, and a change of a profile. The first call sweeps and opens the
-     * folders ([DevicePort.start]). A closed lock wins over everything else, so no profile shows behind it (SPEC:R11).
+     * Reads the device again and moves [state], [profiles] and [openProfile] to match: called after the app returns to
+     * the foreground, an unlock, a change of the lock, and a change of a profile. The first call sweeps and opens the
+     * folders ([DevicePort.start]).
+     *
+     * A closed lock wins over everything else, so no profile shows behind it (SPEC:R11): it is read at once, before
+     * the device is asked anything, and again just before each new state is set. A device call that fails keeps the
+     * last state (a failed start is tried again by the next refresh), so a device error never ends the app.
      */
     fun refresh() {
+        if (device.lock.isLocked) _state.value = GateState.Locked
         scope.launch {
             refreshing.withLock {
-                val folders = if (started) device.folders() else device.start().also { started = true }
-                val next = when {
-                    device.lock.isLocked -> GateState.Locked
-                    folders.isEmpty() -> GateState.NeedsFolder
-                    else -> folders.firstOrNull { !it.open && it.reachable }?.let { GateState.NeedsPassphrase(it) }
-                        ?: GateState.Ready
+                try {
+                    update()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (device.lock.isLocked) _state.value = GateState.Locked
                 }
-                if (next == GateState.Ready) {
-                    val shown = device.profiles().filter { it.shown }.map { it.ref }
-                    _openProfile.value = _openProfile.value?.takeIf { it in shown } ?: shown.firstOrNull()
-                }
-                _state.value = next
             }
         }
+    }
+
+    private suspend fun update() {
+        val folders = if (started) device.folders() else device.start().also { started = true }
+        if (device.lock.isLocked) {
+            _state.value = GateState.Locked
+            return
+        }
+        val next = when {
+            folders.isEmpty() -> GateState.NeedsFolder
+            else -> folders.firstOrNull { !it.open && it.reachable }?.let { GateState.NeedsPassphrase(it) } ?: GateState.Ready
+        }
+        if (next == GateState.Ready) {
+            val before = _profiles.value
+            val now = device.profiles()
+            _profiles.value = now
+            _bandShowsProfileName.value = now.count { it.shown } >= 2
+            _openProfile.value = stillOpen(_openProfile.value, before, now)
+        }
+        // The lock may have closed while the device answered.
+        _state.value = if (device.lock.isLocked) GateState.Locked else next
+    }
+
+    /**
+     * The profile to keep open: [open] while it is shown, otherwise the next shown one after it (in [now]'s order, or in
+     * [before]'s when it has gone to the bin), otherwise the first shown one, or none (SPEC:R110).
+     */
+    private fun stillOpen(open: ProfileRef?, before: List<ProfileView>, now: List<ProfileView>): ProfileRef? {
+        val shown = now.filter { it.shown }.map { it.ref }
+        if (open == null) return shown.firstOrNull()
+        if (open in shown) return open
+        val order = now.map { it.ref }.takeIf { open in it } ?: before.map { it.ref }
+        return order.drop(order.indexOf(open) + 1).firstOrNull { it in shown } ?: shown.firstOrNull()
     }
 }
