@@ -41,9 +41,9 @@ class GateTest {
             startFailures = 1
         }
         lateinit var gate: Gate
-        // start() fails: nothing crashes, and the gate stays where it was.
+        // start() fails: nothing crashes, and the gate says so.
         assertEquals(emptyList(), uncaught { gate = Gate(fake, io); io.run() })
-        assertEquals(GateState.Starting, gate.state.value)
+        assertEquals(GateState.Failed(), gate.state.value)
         // The next refresh tries start() again.
         gate.refresh()
         io.run()
@@ -67,6 +67,86 @@ class GateTest {
         fake.foldersFailures = 1
         assertEquals(emptyList(), uncaught { gate.refresh(); io.run() })
         assertEquals(GateState.Locked, gate.state.value)
+    }
+
+    @Test
+    fun failedStartShowsFailedAndRetries() {
+        val fake = device().apply {
+            addShownProfile("folder-a", "a", "Profile A")
+            startFailures = 2
+        }
+        val gate = Gate(fake, io)
+        io.run()
+        assertEquals(GateState.Failed(retry = true), gate.state.value)
+        // Trying again and failing again stays Failed.
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Failed(), gate.state.value)
+        // The third start() works.
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+        assertEquals(listOf<Screen>(Screen.Home), gate.stack)
+
+        // With the lock closed, a failing start shows the lock, not Failed (SPEC:R11).
+        val locked = device(FakeDevice.pinnedLock("1234")).apply { startFailures = 1 }
+        val lockedGate = Gate(locked, io)
+        io.run()
+        assertEquals(GateState.Locked, lockedGate.state.value)
+    }
+
+    @Test
+    fun noShownProfileShowsProfiles_SPEC_R110() {
+        val fake = device().apply { addShownProfile("folder-a", "a", "Profile A", shown = false) }
+        val gate = Gate(fake, io)
+        io.run()
+        // Ready, but no profile is shown here: the profile list is the base of the stack.
+        assertEquals(GateState.Ready, gate.state.value)
+        assertEquals(null, gate.openProfile.value)
+        assertEquals(listOf<Screen>(Screen.Profiles), gate.stack)
+        assertFalse(gate.back())
+
+        // Shown again: it opens, and Home is the base once more.
+        fake.setShown("a", true)
+        gate.refresh()
+        io.run()
+        assertEquals(ref("a"), gate.openProfile.value)
+        assertEquals(listOf<Screen>(Screen.Home), gate.stack)
+
+        // The open profile moved to the bin with none left: back to the profile list.
+        gate.push(Screen.Settings)
+        fake.profileList.clear()
+        gate.refresh()
+        io.run()
+        assertEquals(null, gate.openProfile.value)
+        assertEquals(listOf<Screen>(Screen.Profiles), gate.stack)
+
+        // Opening a profile from the list returns Home.
+        fake.addShownProfile("folder-a", "b", "Profile B")
+        gate.open(ref("b"))
+        assertEquals(listOf<Screen>(Screen.Home), gate.stack)
+    }
+
+    @Test
+    fun onlyUnreachableFoldersShowSyncFolders_SPEC_R16() {
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A", open = false, reachable = false)
+            addShownProfile("folder-a", "a", "Profile A")
+        }
+        val gate = Gate(fake, io)
+        io.run()
+        // No folder open and none to ask a passphrase for: Sync folders, where the folder is chosen again.
+        assertEquals(GateState.Ready, gate.state.value)
+        assertEquals(listOf<Screen>(Screen.SyncFolders), gate.stack)
+        assertEquals(null, gate.openProfile.value)
+
+        // Another folder is open: the usual base (rule of SPEC:R110) applies.
+        fake.addFolder("folder-b", "Folder B")
+        fake.addShownProfile("folder-b", "b", "Profile B")
+        gate.refresh()
+        io.run()
+        assertEquals(ProfileRef("folder-b", "b"), gate.openProfile.value)
+        assertEquals(listOf<Screen>(Screen.Home), gate.stack)
     }
 
     @Test

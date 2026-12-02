@@ -13,5 +13,5 @@ object ProfileDetailText {
 /** Profile [ref]: its name, birth date, modules and this device's switches. Placeholder until Task 5 fills it in. */
 @Composable
 fun ProfileDetail(gate: Gate, ref: ProfileRef) {
-    Placeholder(ProfileDetailText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(ProfileDetailText.title, inBand = true, gate = gate)
 }

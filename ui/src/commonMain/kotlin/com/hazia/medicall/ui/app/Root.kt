@@ -40,6 +40,7 @@ fun Root(gate: Gate) {
     val state by gate.state.collectAsState()
     when (val s = state) {
         GateState.Starting -> Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
+        is GateState.Failed -> Failed(gate, s)
         GateState.Locked -> LockScreen(gate)
         GateState.NeedsFolder -> FirstRun(gate)
         is GateState.NeedsPassphrase -> PassphraseStep(gate, s.folder)
@@ -58,15 +59,22 @@ fun Root(gate: Gate) {
 }
 
 /**
- * A screen a later task fills in: its [title], in the band when [inBand] (with a back arrow when [onBack] is given),
- * otherwise as a heading on the ground. Provisional: it goes with the last placeholder.
+ * A screen a later task fills in: its [title], in the band when [inBand], otherwise as a heading on the ground. In the
+ * band, a screen above the base of [gate]'s stack has a back arrow, and the base has the gear to Settings.
+ * Provisional: it goes with the last placeholder.
  */
 @Composable
-internal fun Placeholder(title: String, inBand: Boolean, onBack: (() -> Unit)? = null) {
+internal fun Placeholder(title: String, inBand: Boolean, gate: Gate? = null) {
     val c = MedicAllTheme.colours
+    val atBase = gate == null || gate.stack.size <= 1
     Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
         if (inBand) {
-            Band(title, profileName = null, onBack = onBack, onSettings = null)
+            Band(
+                title,
+                profileName = null,
+                onBack = if (gate != null && !atBase) ({ gate.back() }) else null,
+                onSettings = if (gate != null && atBase) ({ gate.push(Screen.Settings) }) else null,
+            )
         } else {
             Text(
                 title,

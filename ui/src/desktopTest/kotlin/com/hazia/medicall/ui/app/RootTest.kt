@@ -2,6 +2,7 @@ package com.hazia.medicall.ui.app
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -103,6 +104,24 @@ class RootTest {
         // And it stays gone once the device answers.
         deviceAnswers()
         onNodeWithText(profileName).assertDoesNotExist()
+    }
+
+    @Test
+    fun failedShowsWordsAndTryAgain() = runComposeUiTest {
+        val fake = device().apply { startFailures = 1 }
+        val gate = Gate(fake, io)
+        setLargeFontContent { Root(gate) }
+        deviceAnswers()
+        assertEquals(GateState.Failed(), gate.state.value)
+        onNodeWithText(FailedText.words).assertExists()
+        assertNoTextCut()
+        onNodeWithText(profileName).assertDoesNotExist()
+
+        onNodeWithText(FailedText.tryAgain).assertHasClickAction().performClick()
+        deviceAnswers()
+        assertEquals(GateState.Ready, gate.state.value)
+        onNodeWithText(profileName).assertExists()
+        onNodeWithText(FailedText.words).assertDoesNotExist()
     }
 
     @Test

@@ -12,5 +12,5 @@ object LockSettingsText {
 /** The app lock's settings (SPEC:R11). Placeholder until Task 6 fills it in. */
 @Composable
 fun LockSettings(gate: Gate) {
-    Placeholder(LockSettingsText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(LockSettingsText.title, inBand = true, gate = gate)
 }

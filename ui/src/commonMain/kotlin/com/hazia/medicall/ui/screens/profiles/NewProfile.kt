@@ -12,5 +12,5 @@ object NewProfileText {
 /** A new profile in folder [folderId]. Placeholder until Task 5 fills it in. */
 @Composable
 fun NewProfile(gate: Gate, folderId: String) {
-    Placeholder(NewProfileText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(NewProfileText.title, inBand = true, gate = gate)
 }

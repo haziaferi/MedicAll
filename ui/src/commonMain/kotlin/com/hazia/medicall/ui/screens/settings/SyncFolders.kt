@@ -12,5 +12,5 @@ object SyncFoldersText {
 /** Each joined sync folder: its state, its backup folder, and checking it now. Placeholder until Task 6 fills it in. */
 @Composable
 fun SyncFolders(gate: Gate) {
-    Placeholder(SyncFoldersText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(SyncFoldersText.title, inBand = true, gate = gate)
 }

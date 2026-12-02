@@ -12,5 +12,5 @@ object ProfileListText {
 /** The profiles on this device (SPEC:R110). Placeholder until Task 5 fills it in. */
 @Composable
 fun ProfileList(gate: Gate) {
-    Placeholder(ProfileListText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(ProfileListText.title, inBand = true, gate = gate)
 }

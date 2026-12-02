@@ -12,5 +12,5 @@ object AboutText {
 /** What MedicAll is (SPEC:R01), its version and licences. Placeholder until Task 6 fills it in. */
 @Composable
 fun About(gate: Gate) {
-    Placeholder(AboutText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(AboutText.title, inBand = true, gate = gate)
 }

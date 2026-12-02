@@ -12,5 +12,5 @@ object SettingsText {
 /** The device's settings: profiles, sync folders, the app lock and About. Placeholder until Task 6 fills it in. */
 @Composable
 fun Settings(gate: Gate) {
-    Placeholder(SettingsText.title, inBand = true, onBack = { gate.back() })
+    Placeholder(SettingsText.title, inBand = true, gate = gate)
 }

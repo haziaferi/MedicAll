@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +33,9 @@ sealed interface GateState {
     data object Locked : GateState
 
     data object Ready : GateState
+
+    /** The device failed before the gate reached any other state: nothing is shown but the failure ([Failed]). */
+    data class Failed(val retry: Boolean = true) : GateState
 }
 
 /**
@@ -77,7 +82,7 @@ class Gate(
     private val _stack = mutableStateListOf<Screen>(Screen.Home)
 
     /**
-     * The screens drawn while [GateState.Ready]: the top one is on screen, and [Screen.Home] is always at the bottom.
+     * The screens drawn while [GateState.Ready]: the top one is on screen, and the base (see [setBase]) at the bottom.
      * Read in composition, it redraws as [push], [back] and [open] change it.
      */
     val stack: List<Screen> get() = _stack
@@ -108,7 +113,7 @@ class Gate(
         _stack.add(s)
     }
 
-    /** Pops the top screen; false at [Screen.Home], which back leaves to the system. */
+    /** Pops the top screen; false at the base, which back leaves to the system. */
     fun back(): Boolean {
         if (_stack.size <= 1) return false
         _stack.removeAt(_stack.lastIndex)
@@ -118,8 +123,23 @@ class Gate(
     /** Opens profile [ref] and returns to its Home. */
     fun open(ref: ProfileRef) {
         _openProfile.value = ref
-        _stack.clear()
-        _stack.add(Screen.Home)
+        Snapshot.withMutableSnapshot {
+            _stack.clear()
+            _stack.add(Screen.Home)
+        }
+    }
+
+    /**
+     * Makes [base] the bottom of the stack: [Screen.Home] with a profile open, [Screen.Profiles] with none shown, or
+     * [Screen.SyncFolders] with every folder out of reach. A new base starts the stack again; one change, so no
+     * frame sees it empty.
+     */
+    private fun setBase(base: Screen) {
+        if (_stack.firstOrNull() == base) return
+        Snapshot.withMutableSnapshot {
+            _stack.clear()
+            _stack.add(base)
+        }
     }
 
     /**
@@ -129,7 +149,8 @@ class Gate(
      *
      * A closed lock wins over everything else, so no profile shows behind it (SPEC:R11): it is read at once, before
      * the device is asked anything, and again just before each new state is set. A device call that fails keeps the
-     * last state (a failed start is tried again by the next refresh), so a device error never ends the app.
+     * last good state, or gives [GateState.Failed] when there is none yet; a failed start is tried again by the next
+     * refresh. A device error never ends the app.
      */
     fun refresh() {
         if (device.lock.isLocked) _state.update { GateState.Locked }
@@ -140,7 +161,13 @@ class Gate(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (device.lock.isLocked) _state.update { GateState.Locked }
+                    _state.update {
+                        when {
+                            device.lock.isLocked -> GateState.Locked
+                            it == GateState.Starting -> GateState.Failed()
+                            else -> it
+                        }
+                    }
                 }
             }
         }
@@ -157,12 +184,23 @@ class Gate(
             else -> folders.firstOrNull { !it.open && it.reachable }?.let { GateState.NeedsPassphrase(it) } ?: GateState.Ready
         }
         if (next == GateState.Ready) {
-            val before = _profiles.value
-            val now = device.profiles()
-            _profiles.value = now
-            _bandShowsProfileName.value = now.count { it.shown } >= 2
-            // An update, so a profile opened meanwhile (open) is judged, not overwritten.
-            _openProfile.update { stillOpen(it, before, now) }
+            if (folders.none { it.open }) {
+                // Every folder is out of reach (none to ask a passphrase for): Sync folders asks for them again and
+                // says nothing was lost (SPEC:R16).
+                _profiles.value = emptyList()
+                _bandShowsProfileName.value = false
+                _openProfile.value = null
+                setBase(Screen.SyncFolders)
+            } else {
+                val before = _profiles.value
+                val now = device.profiles()
+                _profiles.value = now
+                _bandShowsProfileName.value = now.count { it.shown } >= 2
+                // An update, so a profile opened meanwhile (open) is judged, not overwritten.
+                val open = _openProfile.updateAndGet { stillOpen(it, before, now) }
+                // No profile shown here: the profile list, where one is shown or added (SPEC:R110).
+                setBase(if (open == null) Screen.Profiles else Screen.Home)
+            }
         }
         // The lock may have closed while the device answered; the update re-reads it if the main thread wrote meanwhile.
         _state.update { if (device.lock.isLocked) GateState.Locked else next }

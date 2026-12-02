@@ -95,7 +95,8 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     override suspend fun profiles(): List<ProfileView> {
         calls += "profiles"
         if (profilesFailures > 0) { profilesFailures--; throw IllegalStateException("profiles failed (scripted)") }
-        val answer = profileList.toList()
+        // As the device: only the profiles of folders that are open.
+        val answer = profileList.filter { p -> folderList.any { it.id == p.ref.folderId && it.open } }
         // What happens elsewhere while the device answers (the lock closing, a tap), once.
         whileProfilesAnswer?.also { whileProfilesAnswer = null }?.invoke()
         return answer
