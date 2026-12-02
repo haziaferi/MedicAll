@@ -52,7 +52,7 @@ class ProfileOnDeviceTest {
     private fun device(name: String, dir: File = tmp.newFolder(name), recovered: Boolean = false): MedicAllCore {
         val db = openMedicAllDatabase(File(dir, "medicall.db")).database.also { opened += it }
         return assertIs<Opened.Ready>(runBlocking {
-            MedicAllCore.open(db, DirectorySyncFolder(syncRoot), name, passphrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), { wall }, ZoneOffset.UTC, recovered)
+            MedicAllCore.open(db, DirectorySyncFolder(syncRoot), name, passphrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), { wall }, ZoneOffset.UTC, recovered, create = true)
         }).core
     }
 

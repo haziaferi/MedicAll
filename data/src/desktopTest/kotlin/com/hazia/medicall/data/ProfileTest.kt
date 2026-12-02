@@ -50,7 +50,7 @@ class ProfileTest {
         val dir = tmp.newFolder(name)
         val db = openMedicAllDatabase(File(dir, "medicall.db")).database.also { opened += it }
         return assertIs<Opened.Ready>(runBlocking {
-            MedicAllCore.open(db, DirectorySyncFolder(syncRoot), name, passphrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), { wall }, zone)
+            MedicAllCore.open(db, DirectorySyncFolder(syncRoot), name, passphrase, DirectoryBlobStore(dir.toPath().resolve("blobs")), File(dir, "work"), { wall }, zone, create = true)
         }).core
     }
 

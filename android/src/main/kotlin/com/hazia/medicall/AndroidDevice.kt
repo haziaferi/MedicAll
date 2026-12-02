@@ -102,10 +102,11 @@ class AndroidDevice internal constructor(context: Context, settings: SealedFile)
      * Opens folder [f] with [passphrase]. The database opens with the folder's own key (a new one sets an old file
      * aside, SPEC:R10); the key and the passphrase are stored in the folder's vault only once the passphrase has
      * opened the folder, so a refused or failed open stores nothing. The database is then closed again, and one
-     * made just now for a folder not joined yet holds nothing and is removed.
+     * made just now for a folder not joined yet holds nothing and is removed. The folder's key is made from
+     * [passphrase] only with [create] (a new sync folder, SPEC:R109).
      */
-    private suspend fun open(f: JoinedFolder, passphrase: CharArray): Opened {
-        databases[f.id]?.let { return reopen(f, it, passphrase) }
+    private suspend fun open(f: JoinedFolder, passphrase: CharArray, create: Boolean): Opened {
+        databases[f.id]?.let { return reopen(f, it, passphrase, create) }
         val vault = KeyVault.forFolder(app, f.id)
         val key = vault.databaseKey()
         val joined = f.id in device.folders().map { it.id }
@@ -118,6 +119,7 @@ class AndroidDevice internal constructor(context: Context, settings: SealedFile)
                 DirectoryBlobStore(File(app.filesDir, "blobs/${f.id}").toPath()), File(app.cacheDir, "work/${f.id}"),
                 recovered = open.recovered,
                 ownLogRead = { ownLogRead(app, f.databaseName) },
+                create = create,
             )
             if (opened is Opened.Ready) {
                 try {
@@ -146,12 +148,13 @@ class AndroidDevice internal constructor(context: Context, settings: SealedFile)
     }
 
     /** A new core over the folder's database, already open ([MedicAllDevice.reopen]); a passphrase that opens it is kept. */
-    private suspend fun reopen(f: JoinedFolder, db: MedicAllDatabase, passphrase: CharArray): Opened {
+    private suspend fun reopen(f: JoinedFolder, db: MedicAllDatabase, passphrase: CharArray, create: Boolean): Opened {
         val opened = MedicAllCore.open(
             db, syncFolder(f), deviceId, passphrase,
             DirectoryBlobStore(File(app.filesDir, "blobs/${f.id}").toPath()), File(app.cacheDir, "work/${f.id}"),
             recovered = isRecovering(app, f.databaseName),
             ownLogRead = { ownLogRead(app, f.databaseName) },
+            create = create,
         )
         if (opened is Opened.Ready) {
             try {

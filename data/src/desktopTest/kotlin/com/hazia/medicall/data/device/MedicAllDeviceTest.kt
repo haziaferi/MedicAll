@@ -90,7 +90,7 @@ class MedicAllDeviceTest {
         /** Databases open now, by folder id: none is left open by an open that was not Ready. */
         val openNow: Set<String> get() = databases.keys
 
-        private suspend fun open(f: JoinedFolder, passphrase: CharArray): Opened {
+        private suspend fun open(f: JoinedFolder, passphrase: CharArray, create: Boolean): Opened {
             check(f.label !in broken) { "the grant of ${f.label} was revoked" }
             // As a shell does: a folder opened again keeps its database open and builds a new core over it.
             val existing = databases[f.id]
@@ -99,6 +99,7 @@ class MedicAllDeviceTest {
             val result = com.hazia.medicall.data.MedicAllCore.open(
                 db, syncFolder(f), name, passphrase,
                 DirectoryBlobStore(work.toPath().resolve("blobs")), File(work, "work"), System::currentTimeMillis, ZoneOffset.UTC,
+                create = create,
             )
             if (existing == null) {
                 if (result is Opened.Ready) databases[f.id] = db else db.close()
@@ -111,18 +112,40 @@ class MedicAllDeviceTest {
         Files.walk(root).use { s -> s.filter { it.isRegularFile() }.toList() }.map { it.toString() to it.readBytes().toList() }
     }.toMap()
 
+    // SPEC:R109 SPEC:R110 a folder joined as one in use never gets a key from a passphrase typed once: with no key file
+    // (its data not synced here yet, or the wrong folder) the join is refused and nothing is written or remembered.
+    // That is the default: a caller that does not say create never makes a key.
+    @Test
+    fun joiningAFolderInUseNeverMakesItsKey_SPEC_R109() = runBlocking {
+        val phone = Phone("phone-1")
+        val one = phone.device()
+        val before = snapshot(folderA)
+        val refused = assertIs<Opened.Refused>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
+        assertEquals(Unlock.NoKeyFile, refused.reason)
+        assertNull(DirectorySyncFolder(folderA).read("keys/keyinfo.json"), "no key file was made")
+        assertEquals(before, snapshot(folderA), "nothing was written to the folder")
+        assertTrue(one.folders().isEmpty(), "the folder is not remembered")
+        assertTrue(phone.openNow.isEmpty(), "no database stays open")
+
+        // Made as a new folder, its key exists; joined from another device as one in use, it opens.
+        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        val two = Phone("phone-2").device()
+        assertIs<Opened.Ready>(two.join("Folder A", folderA.toString(), passA.toCharArray(), create = false))
+        Unit
+    }
+
     @Test
     fun aDeviceInOnlyFolderBHoldsNothingOfFolderA_SPEC_R110() = runBlocking {
         val one = Phone("phone-1").device()
-        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray()))
+        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
         val idA = a.core.addProfile("Profile A")
         val idB = b.core.addProfile("Profile B")
         a.core.syncNow(); b.core.syncNow()
         assertEquals(setOf("Profile A", "Profile B"), one.profiles().map { it.second.name }.toSet())
 
         val two = Phone("phone-2").device()
-        val onlyB = assertIs<Opened.Ready>(two.join("Folder B", folderB.toString(), passB.toCharArray()))
+        val onlyB = assertIs<Opened.Ready>(two.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
         onlyB.core.syncNow()
         assertEquals(listOf(idB), two.profiles().map { it.second.id })
 
@@ -142,26 +165,26 @@ class MedicAllDeviceTest {
     @Test
     fun eachFolderHasItsOwnPassphrase_SPEC_R109() = runBlocking {
         val one = Phone("phone-1").device()
-        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray()))
+        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
         assertFalse(a.core.passphraseOpens(passB.toCharArray()))
         assertTrue(a.core.passphraseOpens(passA.toCharArray()))
 
         val phone2 = Phone("phone-2")
         val two = phone2.device()
-        assertIs<Opened.Refused>(two.join("Folder A", folderA.toString(), passB.toCharArray()))
+        assertIs<Opened.Refused>(two.join("Folder A", folderA.toString(), passB.toCharArray(), create = true))
         assertTrue(phone2.openNow.isEmpty())
         assertTrue(two.folders().isEmpty())
         assertTrue(FolderRegistry(phone2.settings).folders().isEmpty())
-        assertFailsWith<IllegalStateException> { one.join("Folder A again", folderA.toString(), passA.toCharArray()) }
+        assertFailsWith<IllegalStateException> { one.join("Folder A again", folderA.toString(), passA.toCharArray(), create = true) }
         Unit
     }
 
     @Test
     fun eachFolderBacksUpApart_SPEC_R22() = runBlocking {
         val one = Phone("phone-1").device()
-        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray()))
+        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
         a.core.addProfile("Profile A")
         val idB = b.core.addProfile("Profile B")
         val backupA = tmp.newFolder("backup-a").toPath()
@@ -175,8 +198,8 @@ class MedicAllDeviceTest {
     @Test
     fun changingThePinTouchesNoFolderOrBackup_SPEC_R11() = runBlocking {
         val one = Phone("phone-1").device()
-        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray()))
+        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        val b = assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
         a.core.addProfile("Profile A"); b.core.addProfile("Profile B")
         a.core.syncNow(); b.core.syncNow()
         val backupA = tmp.newFolder("backup-a").toPath()
@@ -196,8 +219,8 @@ class MedicAllDeviceTest {
     fun aForgottenPinGoesWithThePassphrase_SPEC_R11() = runBlocking {
         val phone = Phone("phone-1")
         val one = phone.device()
-        one.join("Folder A", folderA.toString(), passA.toCharArray())
-        one.join("Folder B", folderB.toString(), passB.toCharArray())
+        one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)
+        one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)
         one.lock.setPin("2468".toCharArray())
         assertEquals(Verdict.Wrong(4), one.removeForgottenPin("not-the-passphrase-at-all".toCharArray()))
         assertTrue(one.lock.isOn)
@@ -223,8 +246,8 @@ class MedicAllDeviceTest {
     fun aShutFolderStillTakesAForgottenPin_SPEC_R11() = runBlocking {
         val phone = Phone("phone-1")
         val first = phone.device()
-        first.join("Folder A", folderA.toString(), passA.toCharArray())
-        first.join("Folder B", folderB.toString(), passB.toCharArray())
+        first.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)
+        first.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)
         first.lock.setPin("2468".toCharArray())
         // After a restart no folder opened (the key store not answering, say): the PIN is forgotten.
         val again = phone.device()
@@ -239,8 +262,8 @@ class MedicAllDeviceTest {
     fun aFolderThatCannotBeReadDoesNotStopAForgottenPin_SPEC_R11() = runBlocking {
         val phone = Phone("phone-1")
         val one = phone.device()
-        one.join("Folder A", folderA.toString(), passA.toCharArray())
-        one.join("Folder B", folderB.toString(), passB.toCharArray())
+        one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)
+        one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)
         one.lock.setPin("2468".toCharArray())
         // Folder A's grant is revoked under it: checking its key file throws.
         phone.revoked += "Folder A"
@@ -254,8 +277,8 @@ class MedicAllDeviceTest {
     fun leavingAFolderKeepsItsDatabase_SPEC_R10() = runBlocking {
         val phone = Phone("phone-1")
         val one = phone.device()
-        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        one.join("Folder B", folderB.toString(), passB.toCharArray())
+        val a = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)
         val idA = one.folders().first().id
         a.core.addProfile("Profile A")
         one.leave(idA)
@@ -270,7 +293,7 @@ class MedicAllDeviceTest {
     @Test
     fun aFolderOpensAgainWithThePassphraseOfNow_SPEC_R109() = runBlocking {
         val one = Phone("phone-1").device()
-        val first = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray())).core
+        val first = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
         val id = one.folders().single().id
         val profile = first.addProfile("Profile A")
 
@@ -290,8 +313,8 @@ class MedicAllDeviceTest {
     fun everyFolderOpensAgainAfterARestart_SPEC_R110() = runBlocking {
         val phone = Phone("phone-1")
         val one = phone.device()
-        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray())).core.addProfile("Profile A")
-        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray())).core.addProfile("Profile B")
+        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile A")
+        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)).core.addProfile("Profile B")
 
         val again = phone.device()
         val result = again.openAll { f -> (if (f.label == "Folder A") passA else passB).toCharArray() }
@@ -310,8 +333,8 @@ class MedicAllDeviceTest {
     fun oneFailingFolderDoesNotStopTheOthers_SPEC_R110() = runBlocking {
         val phone = Phone("phone-1")
         val one = phone.device()
-        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray()))
-        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray())).core.addProfile("Profile B")
+        assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true))
+        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true)).core.addProfile("Profile B")
 
         phone.broken += "Folder A"
         val again = phone.device()

@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap
  * database, key, passphrase and backups (SPEC:R10, R109, R22), so a record of one folder is never written to
  * another. The [lock] guards them all and touches none of them (SPEC:R11).
  *
- * [open] builds a folder's core with its passphrase (on Android: its own vault, database and SAF folder). When it
+ * [open] builds a folder's core with its passphrase (on Android: its own vault, database and SAF folder), making the
+ * folder's key from it only when its third argument, `create`, is true ([MedicAllCore.unlockOrCreate]). When it
  * does not return [Opened.Ready] it leaves nothing open and stores nothing; when the folder's database is already
  * open it builds the new core over it. [syncFolderOf] reaches a folder's sync folder without opening it (a
  * forgotten PIN checks a shut folder's key file through it). [setAside] closes a folder's database and puts its file aside, never
@@ -28,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class MedicAllDevice(
     private val registry: FolderRegistry,
-    private val open: suspend (JoinedFolder, CharArray) -> Opened,
+    private val open: suspend (JoinedFolder, CharArray, Boolean) -> Opened,
     val lock: AppLock,
     private val syncFolderOf: (JoinedFolder) -> SyncFolder,
     private val setAside: suspend (JoinedFolder) -> Unit,
@@ -48,18 +49,30 @@ class MedicAllDevice(
     /** Sets [look] on this device alone. */
     fun setLook(look: DeviceLook) = registry.saveLook(look)
 
+    /**
+     * Whether first run is under way and not finished (SPEC:R110): set before its folder is joined, cleared once the
+     * person has passed its last step. Kept on this device, so a start after the app was closed resumes first run at
+     * its profile step instead of skipping it.
+     */
+    fun firstRunPending(): Boolean = registry.firstRunPending()
+
+    fun setFirstRunPending(on: Boolean) = registry.saveFirstRunPending(on)
+
     /** The open core of folder [folderId], or null when it is not open (its passphrase not at hand, or left). */
     fun core(folderId: String): MedicAllCore? = cores[folderId]
 
     /**
-     * Joins the sync folder at [folderUri] with [passphrase] (made into its key file when the folder has none). The
-     * folder is remembered only when the passphrase opens it; a folder already joined throws an [IllegalStateException].
-     * The caller still owns, and clears, [passphrase].
+     * Joins the sync folder at [folderUri] with [passphrase]. Only with [create] (false by default), a folder with no key file gets one made
+     * from [passphrase] (a new sync folder, its passphrase typed twice); without it, such a folder is refused with
+     * [com.hazia.medicall.core.crypto.Unlock.NoKeyFile] and nothing is written (a folder joined as one in use: its
+     * data has not synced here yet, or it is the wrong folder). The folder is remembered only when the passphrase
+     * opens it; a folder already joined throws an [IllegalStateException]. The caller still owns, and clears,
+     * [passphrase].
      */
-    suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opened = changes.withLock {
+    suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean = false): Opened = changes.withLock {
         registry.checkNew(folderUri)
         val candidate = JoinedFolder(Ids.new(), label, folderUri, backupUri = null)
-        val opened = open(candidate, passphrase)
+        val opened = open(candidate, passphrase, create)
         if (opened is Opened.Ready) {
             try {
                 registry.add(label, folderUri, candidate.id)
@@ -86,7 +99,7 @@ class MedicAllDevice(
             results[f.id] = try {
                 val passphrase = passphraseOf(f) ?: continue
                 try {
-                    Result.success(open(f, passphrase).also { if (it is Opened.Ready) cores[f.id] = it.core })
+                    Result.success(open(f, passphrase, false).also { if (it is Opened.Ready) cores[f.id] = it.core })
                 } finally {
                     passphrase.fill(' ')
                 }
@@ -106,7 +119,7 @@ class MedicAllDevice(
      */
     suspend fun reopen(folderId: String, passphrase: CharArray): Opened = changes.withLock {
         val folder = requireNotNull(registry.folders().firstOrNull { it.id == folderId }) { "no joined folder $folderId" }
-        val opened = open(folder, passphrase)
+        val opened = open(folder, passphrase, false)
         if (opened is Opened.Ready) cores.put(folderId, opened.core)?.close()
         opened
     }

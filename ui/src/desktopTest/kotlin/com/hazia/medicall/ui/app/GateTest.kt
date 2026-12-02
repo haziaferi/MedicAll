@@ -187,6 +187,62 @@ class GateTest {
         assertEquals(listOf<Screen>(Screen.Home), gate.stack)
     }
 
+    // SPEC:R110 first run left after its folder was joined (Back, another app, the process ended) resumes: a refresh
+    // keeps it on screen until its last step is passed; the closed lock still comes first (SPEC:R11).
+    @Test
+    fun unfinishedFirstRunResumes_SPEC_R110() {
+        val fake = device().apply { firstRunPendingKept = true }
+        val gate = Gate(fake, io)
+        io.run()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+
+        // The lock closed: the lock screen, not first run.
+        fake.lock.setPin("4321".toCharArray())
+        fake.lock.onBackground()
+        fake.clock += 60_000L
+        fake.lock.onForeground()
+        gate.refresh()
+        assertEquals(GateState.Locked, gate.state.value)
+        io.run()
+        assertEquals(GateState.Locked, gate.state.value)
+        fake.lock.unlock("4321".toCharArray())
+        assertFalse(fake.lock.isLocked)
+
+        // First run finished: Ready.
+        fake.firstRunPendingKept = false
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+    }
+
+    // SPEC:R109 "Not now" on a folder's passphrase: it stays shut and the gate goes on to the other folders.
+    @Test
+    fun skippedPassphraseGoesOnToTheOtherFolders_SPEC_R109() {
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A", open = false)
+            addFolder("folder-b", "Folder B", open = false)
+            addFolder("folder-c", "Folder C")
+            addShownProfile("folder-c", "c", "Profile C")
+        }
+        val gate = Gate(fake, io)
+        io.run()
+        assertEquals("folder-a", (gate.state.value as GateState.NeedsPassphrase).folder.id)
+        gate.skipPassphrase("folder-a")
+        io.run()
+        assertEquals("folder-b", (gate.state.value as GateState.NeedsPassphrase).folder.id)
+        gate.skipPassphrase("folder-b")
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+        assertEquals(ProfileRef("folder-c", "c"), gate.openProfile.value)
+        // Skipped stays skipped on later refreshes.
+        gate.refresh()
+        io.run()
+        assertEquals(GateState.Ready, gate.state.value)
+    }
+
     @Test
     fun onlyUnreachableFoldersShowSyncFolders_SPEC_R16() {
         val fake = FakeDevice().apply {

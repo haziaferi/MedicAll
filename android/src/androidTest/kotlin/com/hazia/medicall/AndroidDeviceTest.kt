@@ -44,8 +44,8 @@ class AndroidDeviceTest {
     @Test
     fun twoFoldersOpenAfterARestart_SPEC_R110() = runBlocking {
         val first = device()
-        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray())
-        val b = first.device.join("Folder B", treeB.uri.toString(), "invented-passphrase-b".toCharArray())
+        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray(), create = true)
+        val b = first.device.join("Folder B", treeB.uri.toString(), "invented-passphrase-b".toCharArray(), create = true)
         assertTrue(a is Opened.Ready && b is Opened.Ready)
         (a as Opened.Ready).core.addProfile("Profile A")
         (b as Opened.Ready).core.addProfile("Profile B")
@@ -65,7 +65,7 @@ class AndroidDeviceTest {
     @Test
     fun aRefusedJoinLeavesNothing_SPEC_R110() = runBlocking {
         val first = device()
-        assertTrue(first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray()) is Opened.Ready)
+        assertTrue(first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray(), create = true) is Opened.Ready)
         // A second device (its own settings file) joining the same folder with a wrong passphrase.
         val stranger = AndroidDevice(context, KeyVault(context).sealedFile(File(context.filesDir, "device-test-$run-2.sealed"))).also { made += it }
         val before = appFiles()
@@ -79,8 +79,8 @@ class AndroidDeviceTest {
     @Test
     fun leavingAFolderSetsItAsideAndKeepsTheOther_SPEC_R110() = runBlocking {
         val first = device()
-        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray()) as Opened.Ready
-        val b = first.device.join("Folder B", treeB.uri.toString(), "invented-passphrase-b".toCharArray()) as Opened.Ready
+        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray(), create = true) as Opened.Ready
+        val b = first.device.join("Folder B", treeB.uri.toString(), "invented-passphrase-b".toCharArray(), create = true) as Opened.Ready
         a.core.addProfile("Profile A")
         b.core.addProfile("Profile B")
         val (idA, idB) = first.device.folders().map { it.id }
@@ -110,7 +110,7 @@ class AndroidDeviceTest {
     @Test
     fun refusedOpensPileUpNoEmptyDatabases_SPEC_R10() = runBlocking {
         val first = device()
-        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray()) as Opened.Ready
+        val a = first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray(), create = true) as Opened.Ready
         a.core.addProfile("Profile A")
         val id = first.device.folders().single().id
         first.close()
@@ -141,7 +141,7 @@ class AndroidDeviceTest {
         val key = ByteArray(32) { 9 }
         com.hazia.medicall.data.openEncryptedDatabase(context, key, "medicall-$orphan.db").database.close()
         val first = device()
-        first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray())
+        first.device.join("Folder A", treeA.uri.toString(), "invented-passphrase-a".toCharArray(), create = true)
         val joined = first.device.folders().single().id
 
         first.sweepOrphans { it == orphan || it == joined }

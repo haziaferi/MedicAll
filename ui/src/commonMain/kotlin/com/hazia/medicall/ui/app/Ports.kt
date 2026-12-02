@@ -18,8 +18,21 @@ interface DevicePort {
     /** The folders joined, as they are now. */
     fun folders(): List<FolderView>
 
-    /** Joins the sync folder at [folderUri] as [label] with its [passphrase] (SPEC:R110, SPEC:R109). */
-    suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opening
+    /**
+     * Joins the sync folder at [folderUri] as [label] with its [passphrase] (SPEC:R110, SPEC:R109). Only with [create]
+     * (a new sync folder, its passphrase typed twice) may a folder with no key file get one made from [passphrase];
+     * without it such a folder is refused with [Unlock.NoKeyFile] and nothing is written.
+     */
+    suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean = false): Opening
+
+    /**
+     * Whether first run is under way and not finished (SPEC:R110), as this device keeps it: set before first run joins
+     * its folder, cleared when its last step is passed, so the gate resumes first run instead of skipping its profile
+     * and app-lock steps. The defaults keep nothing; the device's implementation keeps it in its settings.
+     */
+    fun firstRunPending(): Boolean = false
+
+    suspend fun setFirstRunPending(on: Boolean) {}
 
     /** Opens folder [folderId] again with its [passphrase], as after a passphrase change on another device. */
     suspend fun reopen(folderId: String, passphrase: CharArray): Opening

@@ -222,6 +222,27 @@ class FolderRegistryTest {
         assertTrue(file.keptAside.isEmpty())
     }
 
+    // SPEC:R110 first run left unfinished (the app closed after the folder was joined) is kept, so it resumes.
+    @Test
+    fun anUnfinishedFirstRunIsKept_SPEC_R110() {
+        val file = MemorySealedFile()
+        val registry = FolderRegistry(file)
+        assertEquals(false, registry.firstRunPending())
+        registry.saveFirstRunPending(true)
+        registry.add("Folder A", "content://tree/folder-a")
+        val again = FolderRegistry(file)
+        assertEquals(true, again.firstRunPending())
+        assertEquals(1, again.folders().size)
+        again.saveFirstRunPending(false)
+        assertEquals(false, FolderRegistry(file).firstRunPending())
+
+        // A file from before the flag reads whole, with first run finished.
+        val withoutFlag = Json.parseToJsonElement(file.bytes!!.decodeToString()).jsonObject.let { JsonObject(it - "firstRunPending") }
+        file.bytes = withoutFlag.toString().encodeToByteArray()
+        assertEquals(false, FolderRegistry(file).firstRunPending())
+        assertTrue(file.keptAside.isEmpty())
+    }
+
     @Test
     fun aLookThatDoesNotReadIsTheDefaultAndNeverSetsTheFileAside_SPEC_R114() {
         val file = MemorySealedFile()
