@@ -39,6 +39,15 @@ class LockLifecycleTest {
     }
 
     @Test
+    fun recreatedActivityHasThePorts() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.recreate()
+            awaitMain({ "ports detached after recreate" }) { app.builtGate.picker != null && app.builtGate.fingerprint != null }
+        }
+    }
+
+    @Test
     fun backgroundPastTimeoutLocks_SPEC_R11() {
         app.testDevice.pinSetAndUnlocked()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -66,13 +75,13 @@ class LockLifecycleTest {
     }
 
     @Test
-    fun ownPickerReturnDoesNotLock_SPEC_R11() {
+    fun ownPickerReturnWithinGraceDoesNotLock_SPEC_R11() {
         app.testDevice.pinSetAndUnlocked()
         lock.setTimeout(0)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }
             var picked: String? = "not answered"
-            scenario.onActivity { requireNotNull(app.gate.picker).pick { picked = it } }
+            scenario.onActivity { requireNotNull(app.builtGate.picker).pick { picked = it } }
             assertTrue(app.ownPickerOpen)
             // The system picker covers the app: the process goes to the background and comes back.
             scenario.moveToState(Lifecycle.State.CREATED)
@@ -89,6 +98,22 @@ class LockLifecycleTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertNull(picked)
             assertFalse(app.ownPickerOpen)
+        }
+    }
+
+    @Test
+    fun ownPickerLeftOpenPastGraceLocks_SPEC_R11() {
+        app.testDevice.pinSetAndUnlocked()
+        lock.setTimeout(0)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { requireNotNull(app.builtGate.picker).pick { } }
+            // The picker is left open, the person goes elsewhere, and comes back through Recents much later.
+            scenario.moveToState(Lifecycle.State.CREATED)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MedicAllApp.PICKER_GRACE_MS + 1_000))
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertTrue("past the grace the picker excuses nothing", lock.isLocked)
+            app.awaitGate { it == GateState.Locked }
         }
     }
 

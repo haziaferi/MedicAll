@@ -2,22 +2,28 @@ package com.hazia.medicall
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Looper
 import android.view.WindowManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import com.hazia.medicall.ui.app.FailedText
 import com.hazia.medicall.ui.app.GateState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.w3c.dom.Element
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.time.Duration
 import java.util.Properties
+import java.util.concurrent.CountDownLatch
 import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(RobolectricTestRunner::class)
@@ -43,6 +49,54 @@ class MainActivityTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }
             scenario.onActivity { assertTrue("lock on: FLAG_SECURE", it.isSecure()) }
+        }
+    }
+
+    @Test
+    fun whileBuildingNothingButTheGroundShows_SPEC_R11() {
+        val held = CountDownLatch(1)
+        app.buildHeld = held
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            assertEquals(Boot.Building, app.boot.value)
+            scenario.onActivity {
+                assertEquals("no screen of the app while building", emptyList<String>(), screenTexts(it))
+                assertTrue(it.isSecure())
+            }
+            held.countDown()
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { assertTrue("Root once built: ${screenTexts(it)}", screenTexts(it).isNotEmpty()) }
+        }
+    }
+
+    @Test
+    fun deviceThatFailsToBuildShowsTryAgain() {
+        app.failingBuilds = 1
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitMain({ "${app.boot.value}" }) { app.boot.value == Boot.Broken }
+            scenario.onActivity {
+                assertTrue(screenTexts(it).toString(), FailedText.words in screenTexts(it))
+                assertTrue("nothing known of the lock: kept secure", it.isSecure())
+                clickText(it, FailedText.tryAgain)
+            }
+            app.awaitGate { it == GateState.Ready }
+            assertEquals(2, app.builds.get())
+            scenario.onActivity { assertFalse(FailedText.words in screenTexts(it)) }
+        }
+    }
+
+    @Test
+    fun pickerWithNoAppToAnswerGivesNull() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var picked: String? = "not answered"
+            scenario.onActivity {
+                // No activity on this device answers OPEN_DOCUMENT_TREE.
+                shadowOf(app as android.app.Application).checkActivities(true)
+                requireNotNull(app.builtGate.picker).pick { uri -> picked = uri }
+            }
+            assertNull(picked)
+            assertFalse(app.ownPickerOpen)
         }
     }
 

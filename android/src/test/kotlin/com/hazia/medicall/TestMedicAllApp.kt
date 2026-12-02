@@ -2,6 +2,13 @@ package com.hazia.medicall
 
 import android.content.Context
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.LockState
@@ -11,6 +18,7 @@ import com.hazia.medicall.core.look.Palette
 import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.FolderCheck
 import com.hazia.medicall.ui.app.FolderView
+import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.app.ModuleView
 import com.hazia.medicall.ui.app.Opening
@@ -18,12 +26,33 @@ import com.hazia.medicall.ui.app.ProfileRef
 import com.hazia.medicall.ui.app.ProfileView
 import org.junit.Assert.fail
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The app under Robolectric: its device is a [TestDevice], not the phone's folders. */
 class TestMedicAllApp : MedicAllApp() {
     val testDevice = TestDevice()
 
-    override fun makeDevice(): DevicePort = testDevice
+    /** How many of the next builds throw, as a device whose key store or settings file fails. */
+    @Volatile var failingBuilds = 0
+
+    /** While set, a build waits for it to open (up to 10 s), so a test sees the app while it is still building. */
+    @Volatile var buildHeld: CountDownLatch? = null
+
+    /** How many builds were started. */
+    val builds = AtomicInteger()
+
+    override fun makeDevice(): DevicePort {
+        builds.incrementAndGet()
+        buildHeld?.await(10, TimeUnit.SECONDS)
+        if (failingBuilds > 0) {
+            failingBuilds--
+            throw IllegalStateException("the device did not build (scripted)")
+        }
+        return testDevice
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -80,16 +109,46 @@ class TestDevice : DevicePort {
     }
 }
 
-/** Waits for the gate (on the real IO dispatcher) to reach a state [ok] accepts, running the main looper meanwhile. */
-fun TestMedicAllApp.awaitGate(ok: (GateState) -> Boolean) {
+/** The gate, once the device is built. */
+val TestMedicAllApp.builtGate: Gate get() = (boot.value as Boot.Built).gate
+
+/** Waits for [ok] (the device builds and the gate runs on real background threads), running the main looper meanwhile. */
+fun awaitMain(what: () -> String, ok: () -> Boolean) {
     val until = System.currentTimeMillis() + 5_000
     while (System.currentTimeMillis() < until) {
-        shadowOf(Looper.getMainLooper()).idle()
-        if (ok(gate.state.value)) {
-            shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+        if (ok()) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
             return
         }
         Thread.sleep(10)
     }
-    fail("the gate stayed ${gate.state.value}")
+    fail("still ${what()}")
+}
+
+/** Waits for the device to build and the gate to reach a state [ok] accepts. */
+fun TestMedicAllApp.awaitGate(ok: (GateState) -> Boolean) =
+    awaitMain({ "${boot.value} ${(boot.value as? Boot.Built)?.gate?.state?.value}" }) {
+        (boot.value as? Boot.Built)?.gate?.state?.value?.let(ok) == true
+    }
+
+/** The words on [activity]'s screen, as its Compose semantics give them (merged, as a screen reader reads them). */
+fun screenTexts(activity: MainActivity): List<String> = semanticsNodes(activity).flatMap { n ->
+    n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+}
+
+/** Clicks the node on [activity]'s screen whose words include [text]. */
+fun clickText(activity: MainActivity, text: String) {
+    val node = semanticsNodes(activity).first { n ->
+        n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } && n.config.contains(SemanticsActions.OnClick)
+    }
+    requireNotNull(node.config[SemanticsActions.OnClick].action).invoke()
+}
+
+private fun semanticsNodes(activity: MainActivity): List<SemanticsNode> {
+    fun find(v: View): ViewRootForTest? = v as? ViewRootForTest
+        ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+    val root = find(activity.window.decorView) ?: return emptyList()
+    fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+    return all(root.semanticsOwner.rootSemanticsNode)
 }

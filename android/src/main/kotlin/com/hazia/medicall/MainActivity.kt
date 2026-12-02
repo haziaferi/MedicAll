@@ -1,6 +1,8 @@
 package com.hazia.medicall
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.view.WindowManager
@@ -8,24 +10,56 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.hazia.medicall.core.look.DeviceLook
+import com.hazia.medicall.ui.app.FailedText
 import com.hazia.medicall.ui.app.FingerprintPort
 import com.hazia.medicall.ui.app.FolderPicker
+import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.Root
+import com.hazia.medicall.ui.theme.FocusRingTarget
+import com.hazia.medicall.ui.theme.MedicAllComponents
+import com.hazia.medicall.ui.theme.MedicAllIcons
 import com.hazia.medicall.ui.theme.MedicAllTheme
+import com.hazia.medicall.ui.theme.Space
 import com.hazia.medicall.ui.theme.isDark
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.painterResource
 
 /**
- * The app's one screen host: [Root] over the process's gate ([MedicAllApp.gate]). It binds the ports that need an
- * activity (the fingerprint prompt, the folder picker) while it lives, and keeps the window out of screenshots and the
- * Recents thumbnail while the lock is on (SPEC:R11). The lock itself follows the process ([LockLifecycle]).
+ * The app's one screen host: [Root] over the process's gate, once [MedicAllApp.boot] has built the device; a blank
+ * ground until then, and "Try again" when it did not build. It binds the ports that need an activity (the fingerprint
+ * prompt, the folder picker) while it lives, and keeps the window out of screenshots and the Recents thumbnail while
+ * the lock is on, or not known yet (SPEC:R11). The lock itself follows the process ([LockLifecycle]).
  */
 class MainActivity : ComponentActivity() {
     private val app get() = application as MedicAllApp
@@ -41,35 +75,61 @@ class MainActivity : ComponentActivity() {
                 contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }.isSuccess
         }
-        val done = pickDone
-        pickDone = null
-        done?.invoke(kept?.toString())
+        answerPick(kept?.toString())
     }
 
     private val picker = FolderPicker { done ->
         pickDone = done
         app.ownPickerOpen = true
-        openTree.launch(null)
+        try {
+            openTree.launch(null)
+        } catch (_: ActivityNotFoundException) {
+            // No app on the phone answers the folder picker: no folder.
+            app.ownPickerOpen = false
+            answerPick(null)
+        }
     }
 
+    private val fingerprint = ActivityFingerprint(this)
+
     private var look by mutableStateOf(DeviceLook.DEFAULT)
+
+    /** Set once this activity has bound itself to the built gate. */
+    private var bound = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Until the lock is known to be off, nothing of the app shows in a screenshot or the Recents thumbnail (SPEC:R11).
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val gate = app.gate
-        app.watchLock()
-        gate.attach(ActivityFingerprint(this), picker)
+        app.build()
         lifecycleScope.launch {
-            gate.state.collect {
-                look = app.device.look()
-                secureWhileLockOn()
-            }
+            app.boot.collect { b -> if (b is Boot.Built) bind(b.gate) }
         }
         setContent {
-            MedicAllTheme(look.palette, isDark(look.lightDark)) { Root(gate) }
+            val boot by app.boot.collectAsState()
+            MedicAllTheme(look.palette, isDark(look.lightDark)) {
+                when (val b = boot) {
+                    Boot.Building -> Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
+                    Boot.Broken -> Broken(onTryAgain = app::build)
+                    is Boot.Built -> Root(b.gate)
+                }
+            }
+        }
+    }
+
+    /** Binds this activity to [gate] once it is built: ports, the lock's lifecycle, and FLAG_SECURE on its state. */
+    private fun bind(gate: Gate) {
+        if (bound) return
+        bound = true
+        val device = checkNotNull(app.device)
+        app.watchLock(device)
+        gate.attach(fingerprint, picker)
+        lifecycleScope.launch {
+            gate.state.collect {
+                secureWhileLockOn()
+                look = withContext(Dispatchers.IO) { device.look() }
+            }
         }
     }
 
@@ -85,14 +145,57 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        app.gate.detach()
+        // A recreated activity may have bound its own ports already: only this one's are let go.
+        app.gate?.let { if (it.picker === picker && it.fingerprint === fingerprint) it.detach() }
         super.onDestroy()
     }
 
-    /** FLAG_SECURE while the lock is on; cleared only while it is off (SPEC:R11). Main thread. */
+    private fun answerPick(uri: String?) {
+        val done = pickDone
+        pickDone = null
+        done?.invoke(uri)
+    }
+
+    /**
+     * FLAG_SECURE while the lock is on or the device is not built yet; cleared only while the lock is off (SPEC:R11).
+     * Called on each gate state, in onResume and in onPause. On Android 13 and later the Recents screenshot follows it
+     * too; on Android 11 and 12 a PIN set while the gate stays Ready is secured from onPause on (checked on phones in
+     * the phase walk, step 7). Main thread.
+     */
     private fun secureWhileLockOn() {
-        if (app.device.lock.isOn) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val lock = app.device?.lock ?: return
+        if (lock.isOn) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock.isOn)
+    }
+}
+
+/**
+ * The device did not build (its key store or settings file failed): the words of [FailedText] with the Info icon as a
+ * polite live region, and "Try again". No band; the theme's colours only. Provisional, as the screens of phase 2b.
+ */
+@Composable
+private fun Broken(onTryAgain: () -> Unit) {
+    val c = MedicAllTheme.colours
+    Column(
+        Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())
+            .padding(Space.screenMargin),
+        verticalArrangement = Arrangement.spacedBy(Space.steps(4)),
+    ) {
+        Text(FailedText.title, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
+        Row(
+            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.spacedBy(Space.steps(2)),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(painterResource(MedicAllIcons.Phosphor.Info), contentDescription = null, Modifier.size(Space.icon), tint = c.error)
+            Text(FailedText.words, style = MedicAllTheme.type.body, color = c.error, modifier = Modifier.weight(1f))
+        }
+        FocusRingTarget { m ->
+            Button(onClick = onTryAgain, modifier = m, shape = MedicAllComponents.buttonShape, colors = MedicAllComponents.buttonColours()) {
+                Text(FailedText.tryAgain)
+            }
+        }
     }
 }
 
