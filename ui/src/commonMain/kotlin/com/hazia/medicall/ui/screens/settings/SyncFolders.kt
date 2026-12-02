@@ -99,7 +99,7 @@ fun SyncFolders(gate: Gate) {
         Column(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground)) {
             Band(SyncFoldersText.title, profileName = null, onBack = { holder.leaveUnlock() }, onSettings = null)
             Box(Modifier.weight(1f).fillMaxWidth().testTag(SyncFoldersText.unlockAgainTag)) {
-                PassphraseStep(gate, unlocking)
+                PassphraseStep(gate, unlocking, onDone = { holder.unlocked(unlocking) })
             }
         }
         return
@@ -238,6 +238,17 @@ internal class SyncFoldersHolder(
     /** See [picking]: a new picker frees "Choose backup folder" from one that may never answer. */
     fun pickerChanged() {
         picking = false
+    }
+
+    /**
+     * The passphrase step opened [folder] (SPEC:R109): back to the list, and the folder is read at once. Called on the
+     * gate's IO dispatcher ([PassphraseStep]'s `onDone`): it sets snapshot state and launches on the screen's scope.
+     */
+    fun unlocked(folder: FolderView) {
+        if (unlocking?.id != folder.id) return
+        unlocking = null
+        notes.remove(folder.id)
+        check(folder)
     }
 
     fun chooseBackup(folder: FolderView) {

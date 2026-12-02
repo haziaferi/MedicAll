@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.hazia.medicall.core.look.Palette
 import com.hazia.medicall.ui.app.BandText
@@ -23,6 +24,8 @@ import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.app.StepDispatcher
 import com.hazia.medicall.ui.app.assertNoTextCut
 import com.hazia.medicall.ui.app.setLargeFontContent
+import com.hazia.medicall.ui.screens.firstrun.FirstRunTags
+import com.hazia.medicall.ui.screens.firstrun.FirstRunText
 import com.hazia.medicall.ui.theme.MedicAllTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -127,6 +130,27 @@ class SyncFoldersTest {
         onNodeWithText(SyncFoldersText.checkNow).performClick()
         answer()
         onNodeWithText("Read 10:42, 1 change").assertExists()
+    }
+
+    // SPEC:R109 the new passphrase opens the folder: the step gives way to the list, and the folder is read at once.
+    @Test
+    fun unlockAgainThenTheFolderIsRead_SPEC_R109() = runComposeUiTest {
+        fake.checkResult = FolderCheck.UnlockAgain
+        val gate = gate()
+        show(gate)
+        answer()
+        onNodeWithText(SyncFoldersText.checkNow).performClick()
+        answer()
+        onNodeWithTag(SyncFoldersText.unlockAgainTag).assertExists()
+        fake.checkResult = FolderCheck.Read(changed = 1, waiting = 0)
+        onNodeWithTag(FirstRunTags.passphrase).performTextInput("correct horse battery")
+        onNodeWithText(FirstRunText.open).performClick()
+        answer()
+        assertTrue("reopen folder-a" in fake.calls)
+        onNodeWithTag(SyncFoldersText.unlockAgainTag).assertDoesNotExist()
+        assertEquals(2, fake.calls.count { it == "checkFolder folder-a" })
+        onNodeWithText("Read 10:42, 1 change").assertExists()
+        assertEquals(Screen.SyncFolders, gate.stack.last())
     }
 
     @Test
