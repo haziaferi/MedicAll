@@ -281,4 +281,20 @@ class AppLockTest {
         assertFalse(l.isLocked)
         assertEquals(LockState.OFF.copy(timeoutMinutes = saved.timeoutMinutes), saved)
     }
+
+    @Test
+    fun theSettingsScreenReadsTimeoutAndFingerprint_SPEC_R11() {
+        val l = lock()
+        assertEquals(AppLock.DEFAULT_TIMEOUT, l.timeoutMinutes)
+        assertFalse(l.fingerprintOn)
+        l.setPin(pin)
+        l.setTimeout(5)
+        l.setFingerprint(true)
+        assertEquals(5, l.timeoutMinutes)
+        assertTrue(l.fingerprintOn)
+        // Turning the lock off keeps the timeout and drops the fingerprint.
+        assertEquals(Verdict.Ok, l.turnOff(pin))
+        assertEquals(5, l.timeoutMinutes)
+        assertFalse(l.fingerprintOn)
+    }
 }
