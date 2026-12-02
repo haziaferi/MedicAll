@@ -10,7 +10,7 @@ Phase 1 is built: the data layer, encryption, sync and backups, with a debug-onl
 
 ## How changes land
 
-Every change reaches `main` through a pull request that the owner merges. CI runs the full gate on each pull request, and `main`'s ruleset requires the `Gate` check to pass and blocks direct pushes, force pushes and deletion. No version tag is made before the first release (`SPEC.md`, R07).
+Every change reaches `main` through a pull request that the owner merges, or that an agent merges on the owner's word. CI runs the full gate on each pull request, and `main`'s ruleset requires the `Gate` check to pass and blocks direct pushes, force pushes and deletion. Only when GitHub Actions or code scanning is down does the owner bypass the checks, and only while merging a pull request; an agent never does (`gh pr merge --admin`). No version tag is made before the first release (`SPEC.md`, R07).
 
 Pick the merge method per pull request:
 
