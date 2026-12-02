@@ -393,7 +393,7 @@ class LockScreenTest {
         mainClock.autoAdvance = false
         enterPin("9999")
         mainClock.advanceTimeByFrame()
-        // The fifth doubling: eight minutes.
+        // Nine wrong tries: the fourth doubling, eight minutes.
         onNodeWithText("Try again in 8:00").assertExists()
         assertNoTextCut()
     }

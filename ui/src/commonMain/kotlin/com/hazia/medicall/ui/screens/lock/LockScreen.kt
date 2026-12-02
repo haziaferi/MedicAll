@@ -91,7 +91,7 @@ object LockScreenText {
     const val waitOver = "You can try again."
     const val fingerprintLost =
         "Fingerprint unlock is off because the phone's fingerprints changed. Use your PIN. You can turn fingerprint on again in Settings."
-    const val couldNotCheck = "Couldn't check that. Nothing was changed. Try again."
+    const val couldNotCheck = "Couldn't check that. Try again."
 }
 
 /** Test tags of the lock screen's marks. */
@@ -321,14 +321,20 @@ internal class LockModel(
         port != null && !fingerprintLost && lock.fingerprintOn && port.available()
 
     /** Tries the PIN typed in [field] (the keyboard's Done). */
-    fun submitPin(field: TextFieldState) = submit(field, forgotten = false) { unlock(it) }
+    fun submitPin(field: TextFieldState) = submit(field, forgotten = false, check = { unlock(it) })
 
-    /** Removes a forgotten PIN with the passphrase typed in [field]; on success the fingerprint's key goes too. */
-    fun removePin(field: TextFieldState, port: FingerprintPort?) = submit(field, forgotten = true) { passphrase ->
-        gate.device.removeForgottenPin(passphrase).also { if (it == Verdict.Ok) port?.forget() }
-    }
+    /**
+     * Removes a forgotten PIN with the passphrase typed in [field]; on success the fingerprint's key goes too, after the
+     * gate is refreshed, so a key store that fails cannot hide a PIN already removed.
+     */
+    fun removePin(field: TextFieldState, port: FingerprintPort?) = submit(
+        field,
+        forgotten = true,
+        check = { gate.device.removeForgottenPin(it) },
+        afterOk = { port?.let { runCatching { it.forget() } } },
+    )
 
-    private fun submit(field: TextFieldState, forgotten: Boolean, check: (CharArray) -> Verdict) {
+    private fun submit(field: TextFieldState, forgotten: Boolean, check: (CharArray) -> Verdict, afterOk: () -> Unit = {}) {
         if (busy || waiting || field.text.isEmpty()) return
         busy = true
         val typed = field.text.let { text -> CharArray(text.length) { text[it] } }
@@ -341,6 +347,7 @@ internal class LockModel(
                     typed.fill('\u0000')
                 }
                 answer(verdict, forgotten)
+                if (verdict == Verdict.Ok) afterOk()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -348,6 +355,9 @@ internal class LockModel(
             } finally {
                 busy = false
             }
+        }.invokeOnCompletion {
+            // Also when the screen's scope is cancelled before the try starts: the copy never outlives it.
+            typed.fill('\u0000')
         }
     }
 
