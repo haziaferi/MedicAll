@@ -32,9 +32,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.hazia.medicall.core.crypto.MIN_PASSPHRASE
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.theme.FocusRingTarget
 import com.hazia.medicall.ui.theme.MedicAllComponents
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -87,7 +90,8 @@ object FirstRunText {
     const val hide = "Hide passphrase"
     const val keepIt = "Keep it like a recovery code. It can't be recovered."
     val atLeast = "At least $MIN_PASSPHRASE characters"
-    const val mismatch = "The two passphrases don't match."
+    const val typeAgain = "Type it again to check it."
+    const val mismatch ="The two passphrases don't match."
     const val wrongPassphrase = "This passphrase doesn't open the folder. Check it and try again."
     const val notArrived = "The key from your other device hasn't arrived yet. Let Syncthing finish, then try again."
     const val damaged = "This folder's key file can't be read. Nothing was changed."
@@ -138,6 +142,8 @@ object FirstRunTags {
 @Composable
 fun FirstRun(gate: Gate) {
     val state = remember(gate) { firstRunOf(gate) }
+    // Gone from the screen while the gate has moved past first run (not a rotation, where it still needs a folder).
+    DisposableEffect(state) { onDispose { if (gate.state.value != GateState.NeedsFolder) state.left() } }
     when (state.step) {
         FirstRunStep.PURPOSE -> PurposeStep(state)
         FirstRunStep.FOLDER -> FolderStep(gate, state)
@@ -150,15 +156,18 @@ fun FirstRun(gate: Gate) {
 /**
  * The passphrase of sync folder [folder], which did not open (SPEC:R109); with no [folder], joining another one
  * (SPEC:R110), where the folder is chosen first and a visible "Back" leaves, since the screen has no band
- * (SPEC:R116). The passphrase is typed once.
+ * (SPEC:R116). The passphrase is typed once. [onDone] runs once the folder opened, after the gate's refresh, on the
+ * gate's IO dispatcher: it may set snapshot state, nothing bound to the main thread.
  */
 @Composable
-fun PassphraseStep(gate: Gate, folder: FolderView?) {
+fun PassphraseStep(gate: Gate, folder: FolderView?, onDone: () -> Unit = {}) {
     val state = remember(gate, folder) { PassphraseState(gate, folder) }
-    val passphrase = remember { TextFieldState() }
+    // One field per folder: a passphrase typed for one folder never stays for the next.
+    val passphrase = remember(folder?.id) { TextFieldState() }
+    val done by rememberUpdatedState(onDone)
     val long = passphrase.text.length >= MIN_PASSPHRASE
     val canSend = state.ready && long && !state.busy
-    val send = { if (canSend) state.submit(passphrase.chars()) }
+    val send = { if (canSend) state.submit(passphrase.chars()) { done() } }
     StepScreen(
         heading = if (folder == null) FirstRunText.joinTitle else FirstRunText.passphraseTitle,
         step = null,
@@ -212,7 +221,7 @@ private fun CreateOrJoinPassphrase(state: FirstRunState) {
         if (creating) {
             SecretField(again, FirstRunText.passphraseAgain, FirstRunTags.passphraseAgain, digits = false, revealable = true, last = true, onDone = send)
         }
-        if (!long) Hint(FirstRunText.atLeast)
+        if (!long) Hint(FirstRunText.atLeast) else if (creating && again.text.isEmpty()) Hint(FirstRunText.typeAgain)
         state.notice?.let { NoticeLine(it) }
         PrimaryButton(FirstRunText.continueLabel, enabled = canSend, onClick = send)
     }

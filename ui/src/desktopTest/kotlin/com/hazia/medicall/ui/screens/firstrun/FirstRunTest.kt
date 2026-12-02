@@ -349,6 +349,45 @@ class FirstRunTest {
     }
 
     @Test
+    fun refreshMidwayEndsFirstRunAndALaterOneStartsAgain_SPEC_R110() = runComposeUiTest {
+        val device = FakeDevice()
+        val gate = start(device)
+        createFolder()
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+        // The app returns from the background: the gate finds the folder and moves on (provisional, refinement list).
+        gate.refresh()
+        deviceAnswers()
+        assertEquals(GateState.Ready, gate.state.value)
+        // Every folder left later: first run starts at the purpose again, not at the stale profile step.
+        device.folderList.clear()
+        gate.refresh()
+        deviceAnswers()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        onNodeWithText(FirstRunText.stepOf(1)).assertExists()
+    }
+
+    @Test
+    fun passphraseStepCallsOnDoneOnlyWhenOpened_SPEC_R109() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-a", "Folder A", open = false)
+            reopenResult = Opening.Refused(Unlock.WrongPassphrase)
+        }
+        val gate = gate(device)
+        var done = 0
+        // As Sync folders draws it inline after "Check folder now" said UnlockAgain.
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { PassphraseStep(gate, device.folderList.single()) { done++ } } }
+        deviceAnswers()
+        type(FirstRunTags.passphrase, passphrase)
+        tap(FirstRunText.open)
+        deviceAnswers()
+        assertEquals(0, done)
+        device.reopenResult = Opening.Ready
+        tap(FirstRunText.open)
+        deviceAnswers()
+        assertEquals(1, done)
+    }
+
+    @Test
     fun joinAnotherFolderHasBackAndNoBand_SPEC_R116() = runComposeUiTest {
         val device = FakeDevice().apply {
             addFolder("folder-a", "Folder A")

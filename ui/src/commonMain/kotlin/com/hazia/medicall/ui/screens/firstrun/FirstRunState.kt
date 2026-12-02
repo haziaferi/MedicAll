@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 
 /** First run's steps, in SPEC:R110's order: the folder, then its passphrase, then the profile. */
 enum class FirstRunStep(val number: Int) { PURPOSE(1), FOLDER(2), PASSPHRASE(3), PROFILE(4), APP_LOCK(5) }
@@ -65,9 +66,19 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
 
     private var joinedFolderId: String? = null
 
-    /** First run is over: the gate has been asked to move on. */
+    /** First run is over: the gate has been asked to move on, or it moved on by itself ([left]). Written on IO too. */
+    @Volatile
     internal var finished = false
         private set
+
+    /**
+     * The gate left first run on its own, as a refresh on return to the foreground does once a folder is joined: this
+     * holder is done, so a later first run (every folder left) starts again instead of resuming at a stale step.
+     * Provisional: keeping first run on screen across such a refresh needs the gate's help (refinement list).
+     */
+    internal fun left() {
+        finished = true
+    }
 
     fun toFolder() {
         notice = null
@@ -124,7 +135,10 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
 
     /** Adds the first profile to a new folder: [name] and an optional ISO [birthDate] from 1900-01-01 to today (SPEC:R14). */
     fun addProfile(name: String, birthDate: String) {
-        val id = joinedFolderId ?: return
+        val id = joinedFolderId ?: run {
+            notice = Notice(FirstRunText.failed, isError = true)
+            return
+        }
         val trimmed = name.trim()
         val date = birthDate.trim().ifEmpty { null }
         when {
@@ -236,7 +250,7 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
     }
 
     /** Opens [folder] again, or joins the picked one, with [passphrase], which is cleared here; then the gate moves on. */
-    fun submit(passphrase: CharArray) {
+    fun submit(passphrase: CharArray, onDone: () -> Unit = {}) {
         if (busy || !ready || passphrase.size < MIN_PASSPHRASE) return passphrase.fill('\u0000')
         val uri = folderUri
         val label = folderName ?: FirstRunText.unnamedFolder
@@ -251,6 +265,7 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
                         // Joined from Settings: back where the person came from; the profiles show on Profiles.
                         if (folder == null) gate.back()
                         gate.refresh()
+                        onDone()
                     }
                 }
             } catch (e: CancellationException) {
