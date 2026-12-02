@@ -174,7 +174,8 @@ These remain provisional, as the whole layout pass is.
   - `enum class ModuleView { MEDICINES, LOG, RESULTS, CALENDAR }`;
   - `sealed interface Opening { data object Ready; data class Refused(val reason: Unlock) }`;
   - `sealed interface FolderCheck { data class Read(val changed: Int, val waiting: Int); data object UnlockAgain; data object Unreachable }`.
-- `class Gate(device: DevicePort, fingerprint: FingerprintPort, picker: FolderPicker, io: CoroutineDispatcher)`:
+- `class Gate(device: DevicePort, io: CoroutineDispatcher)`, which lives as long as the process. The activity-bound ports come and go with the activity through `fun attach(fingerprint: FingerprintPort, picker: FolderPicker)` and `fun detach()`. While detached, `fingerprint` and `picker` are null, and screens hide what needs them.
+- More of `Gate`:
   - `val state: StateFlow<GateState>` with `GateState = Starting | NeedsFolder | NeedsPassphrase(folder: FolderView) | Locked | Ready`;
   - `val openProfile: StateFlow<ProfileRef?>` (first shown profile at start; not kept across starts, provisional);
   - `val stack: SnapshotStateList<Screen>`;
@@ -191,7 +192,7 @@ These remain provisional, as the whole layout pass is.
 - [ ] Add `compose-ui-test = { group = "org.jetbrains.compose.ui", name = "ui-test", version.ref = "composeMultiplatform" }` to the catalogue and to `desktopTest` dependencies in `ui/build.gradle.kts`.
 - [ ] Write the tests first:
   - `RootTest.lockedShowsOnlyLock_SPEC_R11`;
-  - `RootTest.relockRemovesProfileContent_SPEC_R11`: Ready on Home, then `lock.isLocked = true` and `refresh()` → no node with the profile's name exists;
+  - `RootTest.relockRemovesProfileContent_SPEC_R11`: Ready on Home with a PIN set and unlocked. Then `lock.onBackground()`, the fake clock moved past the timeout, `lock.onForeground()` and `refresh()` → no node with the profile's name exists. (`AppLock.isLocked` has a private setter, so tests drive it through its clock.)
   - `RootTest.noFolderShowsFirstRun_SPEC_R110`;
   - `RootTest.backPopsStackButNotPastHome`;
   - `BandTest.oneShownProfileShowsTitle_SPEC_R116`, `BandTest.twoShownProfilesPutNameFirst_SPEC_R116`;
@@ -213,13 +214,18 @@ These remain provisional, as the whole layout pass is.
 **Depends on:** Task 1
 
 **Provides:**
-- `class MedicAllApp : Application`, with `val device: AndroidDevice by lazy`, `val gate: Gate` and `var ownPickerOpen: Boolean`;
+- `open class MedicAllApp : Application`:
+  - `open fun makeDevice(): DevicePort` (default `DeviceAdapter(AndroidDevice(this), this)`);
+  - `val gate: Gate by lazy { Gate(makeDevice(), Dispatchers.IO) }`;
+  - `var ownPickerOpen: Boolean`.
+  Robolectric tests use `@Config(application = TestMedicAllApp::class)`, whose `makeDevice()` returns a fake;
 - `class DeviceAdapter(device: AndroidDevice, context: Context) : DevicePort` (maps `Unlock`, `Module`, `SyncReport` and `SafTree.reachable()`);
 - `class ActivityFingerprint(activity: ComponentActivity) : FingerprintPort` over `BiometricGate`, keeping the `CancellationSignal` and cancelling it in `onStop`;
 - `MainActivity : ComponentActivity`:
   - exported, the launcher, `windowSoftInputMode="adjustResize"`;
   - `enableEdgeToEdge()`;
   - `FLAG_SECURE` set before `setContent` and cleared only while `lock.isOn` is false (SPEC:R11);
+  - `gate.attach(ActivityFingerprint(this), picker)` in `onCreate`, and `gate.detach()` in `onDestroy`;
   - `setContent { MedicAllTheme(...) { Root(app.gate) } }`;
   - its `FolderPicker` uses `registerForActivityResult(OpenDocumentTree())`, sets `ownPickerOpen` around the picker, and takes read and write persistable permission;
 - `class LockLifecycle(lock: AppLock, app: MedicAllApp) : DefaultLifecycleObserver` on `ProcessLifecycleOwner`:
