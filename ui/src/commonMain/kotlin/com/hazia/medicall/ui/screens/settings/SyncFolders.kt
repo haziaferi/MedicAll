@@ -48,6 +48,8 @@ object SyncFoldersText {
     const val chooseAgain = "Choose folder again"
     const val notChecked = "Not read since you opened this screen"
     const val checkFailed = "Couldn't read this folder. Nothing was lost."
+    const val needsPassphrase =
+        "This folder's passphrase was changed on another device. Check folder now to type the new one. Nothing was lost."
     const val backupChosen = "Backup folder chosen"
     const val noBackup = "No backup folder yet"
     const val backupWritten = "Backup written."
@@ -119,7 +121,8 @@ private fun FolderCard(gate: Gate, holder: SyncFoldersHolder, folder: FolderView
         verticalArrangement = Arrangement.spacedBy(Space.steps(3)),
     ) {
         if (!folder.reachable || note == FolderNote.Unreachable) {
-            IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.unreachable, c.text, live = true)
+            // Not a live region: it is the folder's standing state, read with the card, not announced on every visit.
+            IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.unreachable, c.text)
             Text(folder.label, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
             PrimaryButton(SyncFoldersText.chooseAgain) { gate.push(Screen.JoinFolder) }
             return@Column
@@ -131,6 +134,7 @@ private fun FolderCard(gate: Gate, holder: SyncFoldersHolder, folder: FolderView
                 if (note.waiting > 0) IconLine(MedicAllIcons.Phosphor.Clock, SyncFoldersText.waiting(note.waiting), c.text)
             }
             FolderNote.CheckFailed -> IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.checkFailed, c.error, live = true)
+            FolderNote.NeedsPassphrase -> IconLine(MedicAllIcons.Phosphor.Key, SyncFoldersText.needsPassphrase, c.text, live = true)
             FolderNote.Unreachable, null -> IconLine(MedicAllIcons.Phosphor.Clock, SyncFoldersText.notChecked, c.mutedText)
         }
         IconLine(
@@ -159,6 +163,9 @@ internal sealed interface FolderNote {
     data class Read(val at: String?, val changed: Int, val waiting: Int) : FolderNote
 
     data object Unreachable : FolderNote
+
+    /** The passphrase step was left before the folder opened (SPEC:R109). */
+    data object NeedsPassphrase : FolderNote
 
     /** The device failed while reading: words, not a crash. */
     data object CheckFailed : FolderNote
@@ -212,11 +219,14 @@ internal class SyncFoldersHolder(
         gate.refresh()
     }
 
-    /** Leaves the passphrase step and reads the folder again, which tells whether it opened. */
+    /**
+     * Leaves the passphrase step without reading the folder again, so Back always gets out even while the passphrase
+     * is still unknown; the card says the passphrase is still asked for, and "Check folder now" tries again.
+     */
     fun leaveUnlock() {
         val folder = unlocking ?: return
         unlocking = null
-        check(folder)
+        notes[folder.id] = FolderNote.NeedsPassphrase
     }
 
     fun chooseBackup(folder: FolderView) {

@@ -51,8 +51,11 @@ class SyncFoldersTest {
         }
     }
 
-    /** Lets the device answer, and the screen what follows from that. */
-    private fun ComposeUiTest.answer() = repeat(3) {
+    /**
+     * Lets the device answer, and the screen what follows from that: each hop between the main thread and the gate's
+     * IO takes one round (a tap's launch, the device call, reading the folders again, the gate's refresh).
+     */
+    private fun ComposeUiTest.answer() = repeat(6) {
         io.run()
         waitForIdle()
     }
@@ -64,13 +67,16 @@ class SyncFoldersTest {
         answer()
         onNodeWithText("Folder A").assertExists()
         onNodeWithText(SyncFoldersText.notChecked).assertExists()
+        val foldersBefore = fake.calls.count { it == "folders" }
+        val profilesBefore = fake.calls.count { it == "profiles" }
         onNodeWithText(SyncFoldersText.checkNow).performClick()
         answer()
         assertTrue("checkFolder folder-a" in fake.calls)
         onNodeWithText("Read 10:42, 3 changes").assertExists()
         onNodeWithText("Waiting for 2 lines from a device ahead in time").assertExists()
-        // The gate reads the device again after the folder was read.
-        assertTrue(fake.calls.count { it == "folders" } >= 1)
+        // The screen and the gate read the device again after the folder was read (the gate refreshed: profiles).
+        assertTrue(fake.calls.count { it == "folders" } > foldersBefore)
+        assertTrue(fake.calls.count { it == "profiles" } > profilesBefore)
     }
 
     @Test
@@ -109,14 +115,18 @@ class SyncFoldersTest {
         // The folder's passphrase step (first run's) is drawn in its place.
         onNodeWithTag(SyncFoldersText.unlockAgainTag).assertExists()
         onNodeWithText(SyncFoldersText.checkNow).assertDoesNotExist()
-        // Leaving the step reads the folder again: here it opened meanwhile.
-        fake.checkResult = FolderCheck.Read(changed = 1, waiting = 0)
+        // Back leaves the step even though the passphrase is still asked for: no re-check traps the person in it.
         onNodeWithContentDescription(BandText.back).performClick()
         answer()
         onNodeWithTag(SyncFoldersText.unlockAgainTag).assertDoesNotExist()
-        assertEquals(2, fake.calls.count { it == "checkFolder folder-a" })
-        onNodeWithText("Read 10:42, 1 change").assertExists()
+        onNodeWithText(SyncFoldersText.needsPassphrase).assertExists()
+        assertEquals(1, fake.calls.count { it == "checkFolder folder-a" })
         assertEquals(Screen.SyncFolders, gate.stack.last())
+        // Checking again once it has opened (as after the step's reopen) reads it.
+        fake.checkResult = FolderCheck.Read(changed = 1, waiting = 0)
+        onNodeWithText(SyncFoldersText.checkNow).performClick()
+        answer()
+        onNodeWithText("Read 10:42, 1 change").assertExists()
     }
 
     @Test

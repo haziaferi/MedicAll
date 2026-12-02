@@ -18,6 +18,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
+import com.hazia.medicall.ui.app.FingerprintPort
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.theme.MedicAllComponents
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -81,8 +83,14 @@ object LockSettingsText {
         else -> "After $minutes minutes"
     }
 
-    fun wrongPin(triesLeft: Int): String =
-        "That PIN isn't right. $triesLeft ${if (triesLeft == 1) "try" else "tries"} left before a wait."
+    fun wrongPin(triesLeft: Int): String = when (triesLeft) {
+        0 -> "That PIN isn't right. The next wrong PIN starts a wait."
+        1 -> "That PIN isn't right. 1 try left before a wait."
+        else -> "That PIN isn't right. $triesLeft tries left before a wait."
+    }
+
+    const val fingerprintKeyNotForgotten = "The app lock is off, but the fingerprint key could not be removed."
+    const val fingerprintKeyKept = "The fingerprint is off, but its key could not be removed."
 
     fun wait(millis: Long): String {
         val seconds = (millis + 999) / 1000
@@ -103,12 +111,17 @@ fun LockSettings(gate: Gate) {
     LaunchedEffect(holder) { holder.load() }
     val c = MedicAllTheme.colours
 
-    // Secret fields: plain remember, never saved state; emptied after every try.
+    // Secret fields: plain remember, never saved state; emptied after every try and when the screen goes.
     val current = remember { TextFieldState() }
     val new = remember { TextFieldState() }
     val repeat = remember { TextFieldState() }
+    DisposableEffect(Unit) {
+        onDispose { listOf(current, new, repeat).forEach { it.clearText() } }
+    }
 
     SettingsScreen(gate, LockSettingsText.title) {
+        // Nothing to act on until the lock's state is read, so no action starts from a wrong guess of it.
+        if (!holder.loaded) return@SettingsScreen
         Column(
             Modifier.padding(horizontal = Space.screenMargin),
             verticalArrangement = Arrangement.spacedBy(Space.steps(4)),
@@ -242,6 +255,10 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
     var busy: Boolean by mutableStateOf(false)
         private set
 
+    /** Whether the lock's state has been read once; until then the screen offers nothing to act on. */
+    var loaded: Boolean by mutableStateOf(false)
+        private set
+
     private val lock get() = gate.device.lock
 
     suspend fun load() {
@@ -249,6 +266,7 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
         on = isOn
         timeout = minutes
         fingerprintOn = finger
+        loaded = true
     }
 
     fun open(f: Form) {
@@ -262,6 +280,11 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
 
     /** Tries [form] with what the fields hold, then empties them. */
     fun submit(form: Form, current: TextFieldState, new: TextFieldState, repeat: TextFieldState) {
+        if (busy) {
+            // A second tap before the first try ends: nothing is copied out of the fields.
+            listOf(current, new, repeat).forEach { it.clearText() }
+            return
+        }
         val old = current.chars()
         val pin = new.chars()
         val again = repeat.chars()
@@ -289,8 +312,7 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
                             Verdict.Ok
                         }
                         Form.CHANGE -> lock.changePin(old, pin)
-                        // Turning the lock off turns its fingerprint off too: the key goes with it.
-                        Form.TURN_OFF -> lock.turnOff(old).also { if (it == Verdict.Ok) fingerprint?.forget() }
+                        Form.TURN_OFF -> lock.turnOff(old)
                     }
                 }
             } catch (e: CancellationException) {
@@ -301,18 +323,25 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
                 old.fill(ZERO)
                 pin.fill(ZERO)
             }
+            // Turning the lock off turns its fingerprint off too: the key goes with it, apart from the verdict, so a
+            // key that stays is said as such and never as "nothing was changed".
+            val keyKept = form == Form.TURN_OFF && verdict == Verdict.Ok && fingerprint != null && !forgetKey(fingerprint)
             message = when (verdict) {
                 null -> Message(LockSettingsText.somethingWentWrong, error = true)
                 Verdict.Ok -> {
                     this.form = null
-                    Message(
-                        when (form) {
-                            Form.TURN_ON -> LockSettingsText.lockTurnedOn
-                            Form.CHANGE -> LockSettingsText.pinChanged
-                            Form.TURN_OFF -> LockSettingsText.lockTurnedOff
-                        },
-                        error = false,
-                    )
+                    if (keyKept) {
+                        Message(LockSettingsText.fingerprintKeyNotForgotten, error = true)
+                    } else {
+                        Message(
+                            when (form) {
+                                Form.TURN_ON -> LockSettingsText.lockTurnedOn
+                                Form.CHANGE -> LockSettingsText.pinChanged
+                                Form.TURN_OFF -> LockSettingsText.lockTurnedOff
+                            },
+                            error = false,
+                        )
+                    }
                 }
                 is Verdict.Wrong -> Message(LockSettingsText.wrongPin(verdict.triesLeft), error = true)
                 is Verdict.Wait -> Message(LockSettingsText.wait(verdict.millis), error = true)
@@ -326,16 +355,21 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
 
     fun chooseFingerprint(on: Boolean) = act {
         val port = gate.fingerprint ?: return@act
-        val done = attempt {
-            if (on) {
-                port.enroll()
-                lock.setFingerprint(true)
-            } else {
-                lock.setFingerprint(false)
-                port.forget()
-            }
+        if (on) {
+            if (attempt { port.enroll(); lock.setFingerprint(true) }) message = null
+        } else if (attempt { lock.setFingerprint(false) }) {
+            message = if (forgetKey(port)) null else Message(LockSettingsText.fingerprintKeyKept, error = true)
         }
-        if (done) message = null
+    }
+
+    /** Forgets the fingerprint's key on the IO dispatcher; false when that failed. */
+    private suspend fun forgetKey(port: FingerprintPort): Boolean = try {
+        withContext(gate.io) { port.forget() }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /** [change] on the IO dispatcher; false (and words shown) when it failed. */

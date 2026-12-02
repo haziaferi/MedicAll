@@ -47,7 +47,8 @@ class LockSettingsTest {
 
     private fun ComposeUiTest.show(gate: Gate) = setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { LockSettings(gate) } }
 
-    private fun ComposeUiTest.answer() = repeat(3) {
+    /** Lets the lock answer: each hop between the main thread and the gate's IO takes one round. */
+    private fun ComposeUiTest.answer() = repeat(6) {
         io.run()
         waitForIdle()
     }
