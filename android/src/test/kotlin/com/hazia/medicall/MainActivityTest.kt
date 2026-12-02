@@ -1,0 +1,108 @@
+package com.hazia.medicall
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import com.hazia.medicall.ui.app.GateState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.w3c.dom.Element
+import org.xmlpull.v1.XmlPullParser
+import java.io.File
+import java.util.Properties
+import javax.xml.parsers.DocumentBuilderFactory
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = TestMedicAllApp::class)
+class MainActivityTest {
+    private val app get() = RuntimeEnvironment.getApplication() as TestMedicAllApp
+
+    @Test
+    @Suppress("DEPRECATION") // adjustResize, the manifest value the test checks, is deprecated since API 30
+    fun mainActivityIsExportedLauncher() {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        val found = app.packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+            .map { it.activityInfo }.firstOrNull { it.name == MainActivity::class.java.name }
+        requireNotNull(found) { "MainActivity is not a launcher" }
+        assertTrue(found.exported)
+        // The keyboard resizes the window, so the primary button is never under it.
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, found.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+    }
+
+    @Test
+    fun windowIsSecureWhenLockOn_SPEC_R11() {
+        app.testDevice.pinSetAndUnlocked()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { assertTrue("lock on: FLAG_SECURE", it.isSecure()) }
+        }
+    }
+
+    @Test
+    fun windowIsNotSecureWhenLockOff_SPEC_R11() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { assertFalse("lock off: no FLAG_SECURE", it.isSecure()) }
+        }
+    }
+
+    @Test
+    fun pinSetWhileReadySecuresOnPause_SPEC_R11() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { assertFalse(it.isSecure()) }
+            // A PIN set in the lock settings leaves the gate Ready: no state change re-checks the flag.
+            app.testDevice.lock.setPin(TestDevice.PIN.toCharArray())
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.onActivity { assertTrue("paused with the lock on: FLAG_SECURE before the Recents snapshot", it.isSecure()) }
+        }
+    }
+
+    @Test
+    fun dataExtractionExcludesAll_SPEC_R10() {
+        // Robolectric's ApplicationInfo leaves dataExtractionRulesRes unset, so the merged manifest is read itself.
+        val config = Properties().apply {
+            ClassLoader.getSystemResourceAsStream("com/android/tools/test_config.properties").use(::load)
+        }
+        val manifest = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+            .parse(File(config.getProperty("android_merged_manifest")))
+        val application = manifest.getElementsByTagName("application").item(0) as Element
+        assertEquals("@xml/data_extraction_rules", application.getAttributeNS(ANDROID, "dataExtractionRules"))
+        assertEquals("false", application.getAttributeNS(ANDROID, "allowBackup"))
+        val parser = app.resources.getXml(R.xml.data_extraction_rules)
+        val excluded = mutableMapOf<String, MutableSet<String>>()
+        val included = mutableListOf<String>()
+        var section: String? = null
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType != XmlPullParser.START_TAG) continue
+            when (parser.name) {
+                "cloud-backup", "device-transfer" -> section = parser.name
+                "exclude" -> {
+                    assertEquals("every domain whole", ".", parser.getAttributeValue(null, "path"))
+                    excluded.getOrPut(section!!) { mutableSetOf() } += parser.getAttributeValue(null, "domain")
+                }
+                "include" -> included += parser.getAttributeValue(null, "domain")
+            }
+        }
+        assertEquals(emptyList<String>(), included)
+        for (s in listOf("cloud-backup", "device-transfer")) assertEquals(s, ALL_DOMAINS, excluded[s])
+    }
+
+    private fun MainActivity.isSecure() = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+
+    private companion object {
+        const val ANDROID = "http://schemas.android.com/apk/res/android"
+        val ALL_DOMAINS = setOf(
+            "root", "file", "database", "sharedpref", "external",
+            "device_root", "device_file", "device_database", "device_sharedpref",
+        )
+    }
+}

@@ -60,16 +60,20 @@ object BiometricGate {
     /**
      * Shows the prompt; [passed] runs on the main thread when it succeeds, [notPassed] with the reason otherwise.
      * [lost] runs (then [notPassed]) when the key is gone or the phone's fingerprints changed: the fingerprint must
-     * be switched off until it is switched on again past the PIN.
+     * be switched off until it is switched on again past the PIN. Cancelling [signal] closes the prompt, as when the
+     * activity stops.
      */
-    fun ask(activity: Activity, title: String, cancel: String, passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit) {
+    fun ask(
+        activity: Activity, title: String, cancel: String, passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit,
+        signal: CancellationSignal = CancellationSignal(),
+    ) {
         val cipher = cipherForPrompt(notPassed, lost) ?: return
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle(title)
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             .setNegativeButton(cancel, activity.mainExecutor) { _, _ -> notPassed(cancel) }
             .build()
-        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), CancellationSignal(), activity.mainExecutor,
+        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), signal, activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val unlocked = result.cryptoObject?.cipher ?: return notPassed("The prompt returned no key.")

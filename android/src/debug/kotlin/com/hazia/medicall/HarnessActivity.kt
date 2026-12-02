@@ -39,6 +39,10 @@ import java.util.concurrent.Executors
  *
  * Lock (SPEC:R11): when it is on, leaving the app and coming back past the timeout replaces the whole screen with
  * the lock screen, so no profile shows until the PIN, the fingerprint or a folder's passphrase opens it.
+ *
+ * The device is the process's own ([MedicAllApp.androidDevice]), shared with [MainActivity], so a folder's database
+ * is never opened twice; the harness does not close it. It drives the lock itself and does not start
+ * [LockLifecycle] (only [MainActivity] does).
  */
 class HarnessActivity : Activity() {
 
@@ -78,7 +82,7 @@ class HarnessActivity : Activity() {
         setContentView(TextView(this).apply { text = "Starting…"; setPadding(32, 32, 32, 32) })
         show()
         work {
-            val p = AndroidDevice(this).also { phone = it }
+            val p = (application as MedicAllApp).androidDevice.also { phone = it }
             val opened = runBlocking { p.sweepOrphans(); p.openAll() }
             folderId = p.device.folders().firstOrNull { p.device.core(it.id) != null }?.id
             val failed = opened.values.mapNotNull { it.exceptionOrNull()?.message }
@@ -114,7 +118,6 @@ class HarnessActivity : Activity() {
     }
 
     override fun onDestroy() {
-        worker.execute { phone?.close() }
         worker.shutdown()
         super.onDestroy()
     }
