@@ -37,6 +37,8 @@ kotlin {
         getByName("desktopTest").dependencies {
             // Skia for the preview's headless render (ImageComposeScene) on the machine running the tests.
             implementation(compose.desktop.currentOs)
+            // The screens' tests (runComposeUiTest) on the desktop JVM.
+            implementation(libs.compose.ui.test)
         }
     }
 }
