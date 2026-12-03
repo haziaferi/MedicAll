@@ -1,10 +1,12 @@
 package com.hazia.medicall
 
 import android.app.Application
-import android.os.SystemClock
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.GateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Where the process's device stands: [MainActivity] draws nothing of the app until it is [Built]. */
@@ -77,26 +80,84 @@ open class MedicAllApp : Application() {
         }
     }
 
+    /** A folder pick under way: the activity instance that asked ([requesterCreated]) and the screen's [done]. */
+    private class PendingPick(val requester: Int, val done: (String?) -> Unit)
+
+    /** The pick under way, kept by the process so a result that outlives its activity is still handled. Main thread. */
+    private var pending: PendingPick? = null
+
+    private var lastRequester = 0
+    private val liveRequesters = mutableSetOf<Int>()
+
+    /** Not built yet; on the main thread, for a folder that waits for the unlock. */
+    private val mainScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    /** True while the app's own folder picker is open for a screen. Main thread. */
+    val ownPickerOpen: Boolean get() = pending != null
+
+    /** A new activity instance that can ask for a folder; its id. Main thread, from its onCreate. */
+    internal fun requesterCreated(): Int = (++lastRequester).also { liveRequesters += it }
+
+    /** The activity instance [id] is destroyed: a folder it asked for is not delivered to it. Main thread. */
+    internal fun requesterGone(id: Int) {
+        liveRequesters -= id
+    }
+
     /**
-     * True while the app's own folder picker covers it: coming back from it soon is no return from the background, so
-     * the lock does not close (SPEC:R11). Main thread.
+     * Activity instance [requester] opens the picker for [done]. A pick still pending is answered `null` first, so
+     * every caller hears once. Main thread.
      */
-    var ownPickerOpen: Boolean = false
-        set(value) {
-            field = value
-            pickerOpenedAt = if (value) SystemClock.elapsedRealtime() else null
+    internal fun pickStarted(requester: Int, done: (String?) -> Unit) {
+        val earlier = pending
+        pending = PendingPick(requester, done)
+        earlier?.done?.invoke(null)
+    }
+
+    /** The picker could not open: the caller gets null. Main thread. */
+    internal fun pickFailed() {
+        val p = pending ?: return
+        pending = null
+        p.done(null)
+    }
+
+    /**
+     * The system picker returned [uri] (null: none chosen or its grant not taken), to whichever activity instance is
+     * alive now. Main thread.
+     * - The instance that asked is gone (recreated, or the process restarted, so nothing is pending): no screen waits
+     *   for it, and the grant just taken is released, so no unused grant is kept.
+     * - The lock is closed (SPEC:R11): the folder is held and handed to the same `done` once the gate is past the
+     *   lock ([deliverAfterUnlock]); nothing reaches a screen behind the lock.
+     * - Otherwise `done(uri)` at once.
+     */
+    internal fun pickReturned(uri: Uri?) {
+        val p = pending
+        pending = null
+        if (p == null || p.requester !in liveRequesters) {
+            uri?.let(::releaseGrant)
+            return
         }
+        if (uri == null) return p.done(null)
+        val device = device
+        val gate = gate
+        if (device == null || gate == null || !closed(device, gate.state.value)) return p.done(uri.toString())
+        deliverAfterUnlock(p, uri, device, gate)
+    }
 
-    private var pickerOpenedAt: Long? = null
+    private fun deliverAfterUnlock(p: PendingPick, uri: Uri, device: DevicePort, gate: Gate) {
+        mainScope.launch {
+            // The gate's state moves when the lock opens (Locked to Ready, or another state past it); the lock itself
+            // is read too, since the gate may not have refreshed yet when the lock closed.
+            gate.state.first { !closed(device, it) }
+            if (p.requester in liveRequesters) p.done(uri.toString()) else releaseGrant(uri)
+        }
+    }
 
-    /**
-     * Whether coming back now is the return from the app's own picker: it is open, and was opened less than
-     * [PICKER_GRACE_MS] ago. A picker left open longer (the person went elsewhere and came back through Recents hours
-     * later) excuses nothing (SPEC:R11). Main thread.
-     */
-    fun returnFromOwnPicker(): Boolean {
-        val at = pickerOpenedAt ?: return false
-        return ownPickerOpen && SystemClock.elapsedRealtime() - at < PICKER_GRACE_MS
+    private fun closed(device: DevicePort, state: GateState) = device.lock.isLocked || state == GateState.Locked
+
+    private fun releaseGrant(uri: Uri) {
+        runCatching {
+            contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
     }
 
     private var lockWatched = false
@@ -110,10 +171,5 @@ open class MedicAllApp : Application() {
         if (lockWatched) return
         lockWatched = true
         ProcessLifecycleOwner.get().lifecycle.addObserver(LockLifecycle(device.lock, this))
-    }
-
-    companion object {
-        /** How long the app's own picker may cover it and still not count as a trip away. */
-        const val PICKER_GRACE_MS = 5 * 60_000L
     }
 }

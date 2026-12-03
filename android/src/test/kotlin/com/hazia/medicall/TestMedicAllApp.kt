@@ -1,6 +1,9 @@
 package com.hazia.medicall
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -81,7 +84,7 @@ class TestDevice : DevicePort {
 
     override suspend fun start(): List<FolderView> = listOf(folder)
     override fun folders(): List<FolderView> = listOf(folder)
-    override suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opening = Opening.Ready
+    override suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean): Opening = Opening.Ready
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening = Opening.Ready
     override suspend fun profiles(): List<ProfileView> = listOf(profile)
     override suspend fun addProfile(folderId: String, name: String, birthDate: String?): String = "profile-b"
@@ -152,3 +155,30 @@ private fun semanticsNodes(activity: MainActivity): List<SemanticsNode> {
     fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
     return all(root.semanticsOwner.rootSemanticsNode)
 }
+
+/** What a pick's `done` holds until it is called. */
+const val NOT_ANSWERED = "not answered"
+
+/** A folder the system picker could return (invented: "Folder A"). */
+val FOLDER_A: Uri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AFolderA")
+
+/** The request code of the folder picker [activity] just launched (taken from Robolectric's record of it). */
+fun pickRequestCode(activity: MainActivity): Int {
+    val started = shadowOf(activity).nextStartedActivityForResult
+    check(started.intent.action == Intent.ACTION_OPEN_DOCUMENT_TREE) { "not the folder picker: ${started.intent}" }
+    return started.requestCode
+}
+
+/** The system picker returns [uri] (null: cancelled) to [activity], as its result for request [code]. */
+fun returnPick(activity: MainActivity, code: Int, uri: Uri?) {
+    val data = uri?.let {
+        Intent().setData(it).addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+        )
+    }
+    check(activity.activityResultRegistry.dispatchResult(code, if (uri == null) Activity.RESULT_CANCELED else Activity.RESULT_OK, data))
+}
+
+/** Whether the app keeps a persisted read and write grant on [uri]. */
+fun TestMedicAllApp.hasGrant(uri: Uri): Boolean =
+    contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }

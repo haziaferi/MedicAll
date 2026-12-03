@@ -101,6 +101,63 @@ class MainActivityTest {
     }
 
     @Test
+    fun pickResultDeliveredWithoutRecreate() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var picked: String? = NOT_ANSWERED
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { uri -> picked = uri }
+                returnPick(it, pickRequestCode(it), FOLDER_A)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(FOLDER_A.toString(), picked)
+            assertTrue("read and write kept across restarts", app.hasGrant(FOLDER_A))
+            assertFalse(app.ownPickerOpen)
+        }
+    }
+
+    @Test
+    fun pickResultAfterRecreateIsReleased() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var picked: String? = NOT_ANSWERED
+            var code = 0
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { uri -> picked = uri }
+                code = pickRequestCode(it)
+            }
+            // The activity that asked is gone (recreated, or the process restarted): no screen waits for the folder.
+            scenario.recreate()
+            scenario.onActivity { returnPick(it, code, FOLDER_A) }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("nothing delivered to a screen that is gone", NOT_ANSWERED, picked)
+            assertFalse("no unused grant kept", app.hasGrant(FOLDER_A))
+            assertFalse(app.ownPickerOpen)
+        }
+    }
+
+    @Test
+    fun secondPickAnswersFirstWithNull() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var first: String? = NOT_ANSWERED
+            var second: String? = NOT_ANSWERED
+            scenario.onActivity {
+                val picker = requireNotNull(app.builtGate.picker)
+                picker.pick { uri -> first = uri }
+                pickRequestCode(it)
+                picker.pick { uri -> second = uri }
+                assertNull("the first caller is answered before the second takes over", first)
+                assertEquals(NOT_ANSWERED, second)
+                returnPick(it, pickRequestCode(it), FOLDER_A)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(first)
+            assertEquals(FOLDER_A.toString(), second)
+        }
+    }
+
+    @Test
     fun windowIsNotSecureWhenLockOff_SPEC_R11() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }

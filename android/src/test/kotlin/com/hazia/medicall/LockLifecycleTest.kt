@@ -1,14 +1,12 @@
 package com.hazia.medicall
 
-import android.app.Activity
-import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.ui.app.GateState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,45 +73,46 @@ class LockLifecycleTest {
     }
 
     @Test
-    fun ownPickerReturnWithinGraceDoesNotLock_SPEC_R11() {
-        app.testDevice.pinSetAndUnlocked()
-        lock.setTimeout(0)
+    fun ownPickerReturnPastTimeoutLocks_SPEC_R11() {
+        app.testDevice.pinSetAndUnlocked() // the default timeout, one minute
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }
-            var picked: String? = "not answered"
-            scenario.onActivity { requireNotNull(app.builtGate.picker).pick { picked = it } }
-            assertTrue(app.ownPickerOpen)
-            // The system picker covers the app: the process goes to the background and comes back.
+            scenario.onActivity { requireNotNull(app.builtGate.picker).pick { } }
+            // The system picker covers the app for two minutes: as long away as any other trip.
             scenario.moveToState(Lifecycle.State.CREATED)
             pastProcessStopDelay()
-            app.testDevice.clock += 60_000
+            app.testDevice.clock += 120_000
             scenario.moveToState(Lifecycle.State.RESUMED)
-            assertFalse("the app's own picker is no trip away", lock.isLocked)
-            scenario.onActivity { activity ->
-                val shadow = shadowOf(activity)
-                val started = shadow.nextStartedActivityForResult
-                assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, started.intent.action)
-                shadow.receiveResult(started.intent, Activity.RESULT_CANCELED, null)
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertNull(picked)
-            assertFalse(app.ownPickerOpen)
+            assertTrue("the picker is no excuse past the timeout", lock.isLocked)
+            app.awaitGate { it == GateState.Locked }
         }
     }
 
     @Test
-    fun ownPickerLeftOpenPastGraceLocks_SPEC_R11() {
+    fun pickResultWaitsForUnlock_SPEC_R11() {
         app.testDevice.pinSetAndUnlocked()
         lock.setTimeout(0)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }
-            scenario.onActivity { requireNotNull(app.builtGate.picker).pick { } }
-            // The picker is left open, the person goes elsewhere, and comes back through Recents much later.
+            var picked: String? = NOT_ANSWERED
+            var code = 0
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { uri -> picked = uri }
+                code = pickRequestCode(it)
+            }
             scenario.moveToState(Lifecycle.State.CREATED)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MedicAllApp.PICKER_GRACE_MS + 1_000))
+            pastProcessStopDelay()
             scenario.moveToState(Lifecycle.State.RESUMED)
-            assertTrue("past the grace the picker excuses nothing", lock.isLocked)
+            assertTrue("timeout 0: back from the picker, the PIN is asked", lock.isLocked)
             app.awaitGate { it == GateState.Locked }
+            scenario.onActivity { returnPick(it, code, FOLDER_A) }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("nothing reaches a screen behind the lock", NOT_ANSWERED, picked)
+            assertTrue("the grant is kept for the folder", app.hasGrant(FOLDER_A))
+            check(lock.unlock(TestDevice.PIN.toCharArray()) == Verdict.Ok)
+            app.builtGate.refresh()
+            app.awaitGate { it == GateState.Ready }
+            awaitMain({ "picked=$picked" }) { picked == FOLDER_A.toString() }
         }
     }
 

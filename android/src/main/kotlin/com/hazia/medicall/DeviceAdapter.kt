@@ -42,8 +42,14 @@ class DeviceAdapter(private val device: AndroidDevice, context: Context) : Devic
         FolderView(f.id, f.label, open = phone.core(f.id) != null, reachable = reachable(f), backupChosen = f.backupUri != null)
     }
 
-    override suspend fun join(label: String, folderUri: String, passphrase: CharArray): Opening =
-        phone.join(label, folderUri, passphrase).opening()
+    /** Only with [create] may a folder with no key file get one (SPEC:R109): passed on as given, never defaulted. */
+    override suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean): Opening =
+        phone.join(label, folderUri, passphrase, create).opening()
+
+    /** Kept in the device's sealed settings, so an unfinished first run resumes after a restart (SPEC:R110). */
+    override fun firstRunPending(): Boolean = phone.firstRunPending()
+
+    override suspend fun setFirstRunPending(on: Boolean) = phone.setFirstRunPending(on)
 
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening = phone.reopen(folderId, passphrase).opening()
 

@@ -64,29 +64,28 @@ import org.jetbrains.compose.resources.painterResource
 class MainActivity : ComponentActivity() {
     private val app get() = application as MedicAllApp
 
-    /** The screen's callback for the picker on screen; null while none is open. */
-    private var pickDone: ((String?) -> Unit)? = null
+    /** This instance's id as a picker's requester ([MedicAllApp.requesterCreated]); set in onCreate. */
+    private var requesterId = 0
 
+    // The result may reach a later instance than the one that asked (recreated, or the process restarted): the
+    // process-level holder in MedicAllApp decides who gets it.
     private val openTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        app.ownPickerOpen = false
         // Kept across restarts, read and write, as the sync and backup folders need (SPEC:R110, SPEC:R22).
         val kept = uri?.takeIf {
             runCatching {
                 contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }.isSuccess
         }
-        answerPick(kept?.toString())
+        app.pickReturned(kept)
     }
 
     private val picker = FolderPicker { done ->
-        pickDone = done
-        app.ownPickerOpen = true
+        app.pickStarted(requesterId, done)
         try {
             openTree.launch(null)
         } catch (_: ActivityNotFoundException) {
             // No app on the phone answers the folder picker: no folder.
-            app.ownPickerOpen = false
-            answerPick(null)
+            app.pickFailed()
         }
     }
 
@@ -102,6 +101,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Until the lock is known to be off, nothing of the app shows in a screenshot or the Recents thumbnail (SPEC:R11).
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        requesterId = app.requesterCreated()
         app.build()
         lifecycleScope.launch {
             app.boot.collect { b -> if (b is Boot.Built) bind(b.gate) }
@@ -147,13 +147,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // A recreated activity may have bound its own ports already: only this one's are let go.
         app.gate?.let { if (it.picker === picker && it.fingerprint === fingerprint) it.detach() }
+        app.requesterGone(requesterId)
         super.onDestroy()
-    }
-
-    private fun answerPick(uri: String?) {
-        val done = pickDone
-        pickDone = null
-        done?.invoke(uri)
     }
 
     /**

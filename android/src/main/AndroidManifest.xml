@@ -11,9 +11,12 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="MedicAll">
-        <!-- The app's launcher. The keyboard resizes the window, so the primary button is never under it. -->
+        <!-- The app's launcher. The keyboard resizes the window, so the primary button is never under it. Compose
+             redraws for these changes itself, so a rotation (inside the folder picker or not) keeps the activity
+             and its screens' state. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale"
             android:exported="true"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:windowSoftInputMode="adjustResize">
