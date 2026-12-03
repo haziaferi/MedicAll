@@ -26,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,7 +36,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.hazia.medicall.core.look.Palette
 import com.hazia.medicall.ui.app.Band
+import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.Held
 import com.hazia.medicall.ui.app.ModuleView
 import com.hazia.medicall.ui.app.ProfileRef
 import com.hazia.medicall.ui.app.ProfileView
@@ -66,6 +70,7 @@ object ProfileDetailText {
     const val moveToBin = "Move to bin"
     const val binNote = "It goes to the bin, where it can be taken out again."
     const val gone = "This profile is no longer on this device."
+    const val fixFieldsFirst = "Correct the name or birth date above first: they are saved before this."
 
     fun module(m: ModuleView) = when (m) {
         ModuleView.MEDICINES -> medicines
@@ -98,26 +103,46 @@ fun ProfileDetail(gate: Gate, ref: ProfileRef) {
     val actions = state.actions
     val profiles by gate.profiles.collectAsState()
     val profile = profiles.firstOrNull { it.ref == ref }
-    Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
-        Band(ProfileDetailText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
-        Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
-            if (actions.failed) Refusal(ProfileFieldsText.failed)
-            if (profile == null) {
-                Text(ProfileDetailText.gone, style = MedicAllTheme.type.body, color = c.text)
-            } else {
-                Details(gate, actions, state.fieldsOf(profile), profile)
+    LaunchedEffect(state, profile) { state.intended.settled() }
+    Column(Modifier.fillMaxSize().background(c.ground).imePadding()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Band(ProfileDetailText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
+            Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
+                if (profile == null) {
+                    Text(ProfileDetailText.gone, style = MedicAllTheme.type.body, color = c.text)
+                } else {
+                    Details(gate, state, state.fieldsOf(profile), profile)
+                }
             }
         }
+        FailureBar(actions, refusal = ProfileDetailText.fixFieldsFirst.takeIf { state.blocked })
     }
 }
 
 /** A profile's detail screen state, kept by [Gate.held] while the screen is on the stack. */
-internal class ProfileDetailState(gate: Gate) {
+internal class ProfileDetailState(gate: Gate) : Held {
     val actions = ProfileActions(gate)
+    val intended = Intended()
     private var fields: DetailFields? = null
+
+    /** The Shown switch was stopped by a refused name or birth date: said in the bar, in view. */
+    var blocked by mutableStateOf(false)
 
     /** The fields, filled from [p] the first time the profile is known. */
     fun fieldsOf(p: ProfileView): DetailFields = fields ?: DetailFields(p).also { fields = it }
+
+    override fun ended() {
+        actions.ended = true
+    }
+}
+
+/** What the name and birth date fields would write: refused (the refusal shown), nothing, or [write]. */
+internal sealed interface Edits {
+    data object Refused : Edits
+
+    data object None : Edits
+
+    class Write(val write: suspend DevicePort.() -> Unit) : Edits
 }
 
 /**
@@ -147,40 +172,59 @@ internal class DetailFields(p: ProfileView) {
             savedDate = date
         }
     }
+
+    /**
+     * Checks the fields of profile [ref], showing a refusal, and gives the writes of the fields the person changed. Each
+     * field is marked saved once the device has it, on its own: after a failure what failed is still unsaved and is
+     * tried again, while what went through is known as what the device has. Called on the UI thread.
+     */
+    fun edits(ref: ProfileRef): Edits {
+        val newName = fields.name.text.toString().trim()
+        val dateText = fields.birthDate.text.toString().trim()
+        val nameChanged = newName != savedName
+        val dateChanged = dateText != savedDate
+        val date = BirthDateEntry.of(dateText)
+        fields.nameMissing = nameChanged && newName.isEmpty()
+        fields.dateRefused = dateChanged && date == BirthDateEntry.Refused
+        return when {
+            fields.nameMissing || fields.dateRefused -> Edits.Refused
+            !nameChanged && !dateChanged -> Edits.None
+            else -> Edits.Write {
+                if (nameChanged) {
+                    rename(ref, newName)
+                    savedName = newName
+                }
+                if (dateChanged) {
+                    setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
+                    savedDate = dateText
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun Details(gate: Gate, actions: ProfileActions, d: DetailFields, p: ProfileView) {
+private fun Details(gate: Gate, state: ProfileDetailState, d: DetailFields, p: ProfileView) {
     val c = MedicAllTheme.colours
+    val actions = state.actions
+    val intended = state.intended
     val ref = p.ref
     val fields = d.fields
     LaunchedEffect(d, p.name, p.birthDate) { d.follow(p) }
+
+    /** A tap on control [key]: shown at once as [value], written by [write], and back to the device's value if it fails. */
+    fun tap(key: String, value: Any, write: suspend DevicePort.() -> Unit) {
+        intended.tapped(key, value)
+        actions.change(done = { intended.answered(key, ok = true) }, undone = { intended.answered(key, ok = false) }, change = write)
+    }
 
     ProfileFields(fields)
     FocusRingTarget { m ->
         Button(
             onClick = {
-                val newName = fields.name.text.toString().trim()
-                val dateText = fields.birthDate.text.toString().trim()
-                val nameChanged = newName != d.savedName
-                val dateChanged = dateText != d.savedDate
-                val date = BirthDateEntry.of(dateText)
-                fields.nameMissing = nameChanged && newName.isEmpty()
-                fields.dateRefused = dateChanged && date == BirthDateEntry.Refused
-                if (!fields.nameMissing && !fields.dateRefused && (nameChanged || dateChanged)) {
-                    // Each field is saved once the device has it, on its own: after a failure what failed is still
-                    // unsaved and Save tries it again, while what went through is known as what the device has.
-                    actions.changeOnce {
-                        if (nameChanged) {
-                            rename(ref, newName)
-                            d.savedName = newName
-                        }
-                        if (dateChanged) {
-                            setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
-                            d.savedDate = dateText
-                        }
-                    }
-                }
+                val e = d.edits(ref)
+                if (e != Edits.Refused) state.blocked = false
+                (e as? Edits.Write)?.let { actions.changeOnce(change = it.write) }
             },
             enabled = !actions.busy,
             modifier = m,
@@ -192,22 +236,46 @@ private fun Details(gate: Gate, actions: ProfileActions, d: DetailFields, p: Pro
     Section(ProfileDetailText.modules)
     Column {
         for (m in ModuleView.entries) {
-            SwitchRow(ProfileDetailText.module(m), checked = m in p.modules) { on -> actions.change { setModule(ref, m, on) } }
+            val key = "module:${m.name}"
+            SwitchRow(ProfileDetailText.module(m), checked = intended.shown(key, m in p.modules)) { on ->
+                tap(key, on) { setModule(ref, m, on) }
+            }
         }
     }
 
     Section(ProfileDetailText.thisDevice)
     Text(ProfileDetailText.thisDeviceOnly, style = MedicAllTheme.type.body, color = c.mutedText)
     Column {
-        SwitchRow(ProfileDetailText.shown, checked = p.shown) { on -> actions.change { setShownHere(ref, on) } }
-        SwitchRow(ProfileDetailText.reminders, checked = p.remindersHere) { on -> actions.change { setRemindersHere(ref, on) } }
+        SwitchRow(ProfileDetailText.shown, checked = intended.shown("shown", p.shown)) { on ->
+            // Hiding or showing can move the gate off this profile and close this screen (SPEC:R110): an edit of the
+            // name or birth date is written first, so it is not lost with it; one that would be refused stops the tap.
+            val e = d.edits(ref)
+            // Refused: said in view too, as the refusal stands under its field, far above this switch.
+            state.blocked = e == Edits.Refused
+            when (e) {
+                Edits.Refused -> Unit
+                Edits.None -> tap("shown", on) { setShownHere(ref, on) }
+                // While a Save of the same edit is on its way, it is not written a second time: the tap waits as a
+                // button does.
+                is Edits.Write -> if (!actions.busy) {
+                    tap("shown", on) {
+                        e.write(this)
+                        setShownHere(ref, on)
+                    }
+                }
+            }
+        }
+        SwitchRow(ProfileDetailText.reminders, checked = intended.shown("reminders", p.remindersHere)) { on ->
+            tap("reminders", on) { setRemindersHere(ref, on) }
+        }
     }
 
     Section(ProfileDetailText.palette)
     // One group of choices, so a screen reader says "1 of 4".
     Column(Modifier.selectableGroup()) {
+        val chosen = intended.shown("palette", p.palette)
         for (palette in Palette.entries) {
-            PaletteRow(palette, selected = palette == p.palette) { actions.change { setPaletteHere(ref, palette) } }
+            PaletteRow(palette, selected = palette == chosen) { tap("palette", palette) { setPaletteHere(ref, palette) } }
         }
     }
 

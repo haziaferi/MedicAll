@@ -40,7 +40,10 @@ interface DevicePort {
     /** Every profile of the open folders, shown on this device or not; not those in the bin (SPEC:R110). */
     suspend fun profiles(): List<ProfileView>
 
-    /** Adds a profile named [name] to folder [folderId]; its id. */
+    /**
+     * Adds a profile named [name] to folder [folderId]; its id. The device starts it with every module on (SPEC:R14):
+     * the screens send no modules and show what the device gives.
+     */
     suspend fun addProfile(folderId: String, name: String, birthDate: String?): String
 
     suspend fun rename(ref: ProfileRef, name: String)
