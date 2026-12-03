@@ -189,10 +189,11 @@ internal sealed interface BackupNote {
  * crash. After a folder is read or its backup folder chosen, the gate refreshes (the profiles may have changed).
  *
  * Kept by [Gate.held] while Sync folders is on the stack, so the lock (which takes the screen out of composition) does
- * not end it; its work stops when the screen leaves the stack ([ended]).
+ * not end it; its work stops when the screen leaves the stack ([ended]). Its state is written on the gate's UI
+ * dispatcher ([Gate.ui]), as the screen reads it; only the device calls move to IO.
  */
 internal class SyncFoldersHolder(private val gate: Gate) : Held {
-    private val scope = CoroutineScope(SupervisorJob() + gate.io)
+    private val scope = CoroutineScope(SupervisorJob() + gate.ui)
 
     /** The time of day, as the screen's caller gives it ([LocalTimeNow]); set by each composition. */
     @Volatile
@@ -201,6 +202,7 @@ internal class SyncFoldersHolder(private val gate: Gate) : Held {
     override fun ended() {
         scope.cancel()
     }
+
     var folders: List<FolderView> by mutableStateOf(emptyList())
         private set
     val notes = mutableStateMapOf<String, FolderNote>()
@@ -261,13 +263,16 @@ internal class SyncFoldersHolder(private val gate: Gate) : Held {
 
     /**
      * The passphrase step opened [folder] (SPEC:R109): back to the list, and the folder is read at once. Called on the
-     * gate's IO dispatcher ([PassphraseStep]'s `onDone`): it sets snapshot state and launches on the screen's scope.
+     * gate's IO dispatcher ([PassphraseStep]'s `onDone`): its state changes are made on the holder's UI scope.
      */
     fun unlocked(folder: FolderView) {
-        if (unlocking?.id != folder.id) return
-        unlocking = null
-        notes.remove(folder.id)
-        check(folder)
+        // Called on IO: the state it changes is written on the UI dispatcher.
+        scope.launch {
+            if (unlocking?.id != folder.id) return@launch
+            unlocking = null
+            notes.remove(folder.id)
+            check(folder)
+        }
     }
 
     fun chooseBackup(folder: FolderView) {

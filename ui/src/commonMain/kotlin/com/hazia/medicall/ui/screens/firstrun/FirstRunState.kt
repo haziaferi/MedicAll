@@ -9,11 +9,14 @@ import com.hazia.medicall.core.crypto.Unlock
 import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.app.Opening
 import com.hazia.medicall.ui.app.ProfileView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 
@@ -105,6 +108,14 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
 
     init {
         resume()
+        // First run is over once the gate moves past it: not to the lock (a folder picked meanwhile is answered to this
+        // holder after the unlock: SPEC:R11), and whether or not first run is drawn again on the way (Locked, then
+        // Ready). Read from the gate, not from the screen's disposal, which the lock also causes. Unconfined: nothing
+        // is queued on the gate's IO for it, and left() only sets a flag.
+        scope.launch(Dispatchers.Unconfined) {
+            gate.state.first { it != GateState.NeedsFolder && it != GateState.Locked && it != GateState.Starting }
+            left()
+        }
     }
 
     /**

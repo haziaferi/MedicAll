@@ -36,6 +36,9 @@ import kotlin.test.assertTrue
 class SyncFoldersTest {
 
     private val io = StepDispatcher()
+
+    /** The UI thread of the screens' held holders (Gate.ui): their state is written only when it runs. */
+    private val ui = StepDispatcher()
     /** One open folder with a shown profile, so the gate keeps Home at the stack's base. */
     private val fake = FakeDevice().apply {
         addFolder("folder-a", "Folder A")
@@ -43,7 +46,7 @@ class SyncFoldersTest {
     }
 
     /** A gate on [device], with Sync folders pushed above Home as Settings opens it. */
-    private fun gate(device: DevicePort = fake) = Gate(device, io).apply {
+    private fun gate(device: DevicePort = fake) = Gate(device, io, ui).apply {
         push(Screen.Settings)
         push(Screen.SyncFolders)
     }
@@ -60,7 +63,25 @@ class SyncFoldersTest {
      */
     private fun ComposeUiTest.answer() = repeat(6) {
         io.run()
+        ui.run()
         waitForIdle()
+    }
+
+    @Test
+    fun stateIsWrittenOnTheUiDispatcher() = runComposeUiTest {
+        fake.checkResult = FolderCheck.Read(changed = 3, waiting = 0)
+        show(gate())
+        answer()
+        onNodeWithText(SyncFoldersText.checkNow).performClick()
+        // The tap's action starts on the UI dispatcher and hands the device call to IO.
+        ui.run()
+        io.run()
+        waitForIdle()
+        assertTrue("checkFolder folder-a" in fake.calls)
+        // The device has answered on IO, but what it found is written only on the UI dispatcher.
+        onNodeWithText("Read 10:42, 3 changes").assertDoesNotExist()
+        answer()
+        onNodeWithText("Read 10:42, 3 changes").assertExists()
     }
 
     @Test

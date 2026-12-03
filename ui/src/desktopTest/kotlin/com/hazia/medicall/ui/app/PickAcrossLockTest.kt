@@ -9,7 +9,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.Palette
+import com.hazia.medicall.ui.screens.firstrun.FirstRunStep
 import com.hazia.medicall.ui.screens.firstrun.FirstRunText
+import com.hazia.medicall.ui.screens.firstrun.firstRunOf
 import com.hazia.medicall.ui.screens.lock.LockScreenText
 import com.hazia.medicall.ui.screens.settings.LocalTimeNow
 import com.hazia.medicall.ui.screens.settings.SyncFoldersText
@@ -30,6 +32,9 @@ class PickAcrossLockTest {
 
     private val io = StepDispatcher()
 
+    /** The UI thread of the screens' held holders (Gate.ui): their state is written only when it runs. */
+    private val ui = StepDispatcher()
+
     /** The picker's answer, held as the app holds it while the lock is closed. */
     private var held: ((String?) -> Unit)? = null
 
@@ -44,6 +49,7 @@ class PickAcrossLockTest {
     /** Lets the device answer, and the screens what follows, hop by hop. */
     private fun ComposeUiTest.answer() = repeat(6) {
         io.run()
+        ui.run()
         waitForIdle()
     }
 
@@ -77,7 +83,7 @@ class PickAcrossLockTest {
     @Test
     fun backupFolderPickedBehindTheLockIsSet_SPEC_R22() = runComposeUiTest {
         val fake = lockedDevice()
-        val gate = Gate(fake, io).apply { attach(FakeFingerprint(), holdingPicker) }
+        val gate = Gate(fake, io, ui).apply { attach(FakeFingerprint(), holdingPicker) }
         show(gate)
         answer()
         gate.push(Screen.Settings)
@@ -96,7 +102,7 @@ class PickAcrossLockTest {
     @Test
     fun joinFolderPickedBehindTheLockIsKept_SPEC_R110() = runComposeUiTest {
         val fake = lockedDevice()
-        val gate = Gate(fake, io).apply { attach(FakeFingerprint(), holdingPicker) }
+        val gate = Gate(fake, io, ui).apply { attach(FakeFingerprint(), holdingPicker) }
         show(gate)
         answer()
         gate.push(Screen.Settings)
@@ -117,7 +123,7 @@ class PickAcrossLockTest {
     @Test
     fun folderChosenAgainBehindTheLockIsKept_SPEC_R16() = runComposeUiTest {
         val fake = lockedDevice().apply { addFolder("folder-c", "Folder C", open = false, reachable = false) }
-        val gate = Gate(fake, io).apply { attach(FakeFingerprint(), holdingPicker) }
+        val gate = Gate(fake, io, ui).apply { attach(FakeFingerprint(), holdingPicker) }
         show(gate)
         answer()
         gate.push(Screen.Settings)
@@ -139,7 +145,7 @@ class PickAcrossLockTest {
     fun lockDoesNotEndFirstRun_SPEC_R110() = runComposeUiTest {
         // Every folder was left after an earlier first run set the PIN: first run again, with the lock on.
         val fake = FakeDevice().apply { lock.setPin(PIN.toCharArray()) }
-        val gate = Gate(fake, io).apply { attach(FakeFingerprint(), holdingPicker) }
+        val gate = Gate(fake, io, ui).apply { attach(FakeFingerprint(), holdingPicker) }
         show(gate)
         answer()
         assertEquals(GateState.NeedsFolder, gate.state.value)
@@ -153,6 +159,35 @@ class PickAcrossLockTest {
 
         assertEquals(GateState.NeedsFolder, gate.state.value)
         onNodeWithText(FirstRunText.chosen("Folder B")).assertExists()
+    }
+
+    @Test
+    fun firstRunEndsWhenTheGateMovesPastItBehindTheLock_SPEC_R110() = runComposeUiTest {
+        val fake = FakeDevice().apply { lock.setPin(PIN.toCharArray()) }
+        val gate = Gate(fake, io, ui).apply { attach(FakeFingerprint(), holdingPicker) }
+        show(gate)
+        answer()
+        onNodeWithText(FirstRunText.continueLabel).performScrollTo().performClick()
+        waitForIdle()
+        val first = firstRunOf(gate)
+        assertEquals(FirstRunStep.FOLDER, first.step)
+
+        lockWhileAway(fake, gate)
+        // A folder joined elsewhere meanwhile: after the unlock the gate goes straight past first run, never drawn again.
+        fake.addFolder("folder-a", "Folder A")
+        fake.addShownProfile("folder-a", "profile-a", "Profile A")
+        assertEquals(Verdict.Ok, fake.lock.unlock(PIN.toCharArray()))
+        gate.refresh()
+        answer()
+        assertEquals(GateState.Ready, gate.state.value)
+        assertTrue(first.finished, "first run let go once the gate moved past it")
+
+        // Every folder left again: a new first run, from its start, not the old one's folder step.
+        fake.folderList.clear()
+        gate.refresh()
+        answer()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        onNodeWithText(FirstRunText.continueLabel).assertExists()
     }
 
     private companion object {

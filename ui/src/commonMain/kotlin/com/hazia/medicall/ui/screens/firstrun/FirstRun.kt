@@ -33,7 +33,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -150,15 +149,8 @@ object FirstRunTags {
  */
 @Composable
 fun FirstRun(gate: Gate) {
+    // The holder ends itself once the gate moves past first run (not on a rotation, nor the lock), drawn again or not.
     val state = remember(gate) { firstRunOf(gate) }
-    // Gone from the screen while the gate has moved past first run: not a rotation, where it still needs a folder, and
-    // not the lock, after which first run goes on (a folder picked meanwhile is answered to this holder: SPEC:R11).
-    DisposableEffect(state) {
-        onDispose {
-            val s = gate.state.value
-            if (s != GateState.NeedsFolder && s != GateState.Locked) state.left()
-        }
-    }
     // Until the device says whether first run resumes, the ground alone: no step to tap and then be overtaken.
     if (state.resuming) return Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
     when (state.step) {

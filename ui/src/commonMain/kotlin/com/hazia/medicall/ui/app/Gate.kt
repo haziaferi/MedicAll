@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +54,15 @@ class Gate(
     internal val device: DevicePort,
     /** The dispatcher for device calls: the screens' state holders use it; composables must not call the device. */
     internal val io: CoroutineDispatcher,
+    /**
+     * The UI's dispatcher, where a held screen holder ([held]) writes the state its screen draws; null is the platform's
+     * main thread (`Dispatchers.Main.immediate`), read only when a holder first needs it. Tests give their own.
+     */
+    private val uiDispatcher: CoroutineDispatcher? = null,
 ) {
+    /** See [uiDispatcher]. */
+    internal val ui: CoroutineDispatcher get() = uiDispatcher ?: Dispatchers.Main.immediate
+
     private val scope = CoroutineScope(SupervisorJob() + io)
 
     /** One refresh at a time, so an older one never overwrites a newer one's result. */
