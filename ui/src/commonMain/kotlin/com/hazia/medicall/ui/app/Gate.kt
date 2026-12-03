@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +54,15 @@ class Gate(
     internal val device: DevicePort,
     /** The dispatcher for device calls: the screens' state holders use it; composables must not call the device. */
     internal val io: CoroutineDispatcher,
+    /**
+     * The UI's dispatcher, where a held screen holder ([held]) writes the state its screen draws; null is the platform's
+     * main thread (`Dispatchers.Main.immediate`), read only when a holder first needs it. Tests give their own.
+     */
+    private val uiDispatcher: CoroutineDispatcher? = null,
 ) {
+    /** See [uiDispatcher]. */
+    internal val ui: CoroutineDispatcher get() = uiDispatcher ?: Dispatchers.Main.immediate
+
     private val scope = CoroutineScope(SupervisorJob() + io)
 
     /** One refresh at a time, so an older one never overwrites a newer one's result. */
@@ -92,6 +101,11 @@ class Gate(
      * Read in composition, it redraws as [push], [back], [open] and a refresh change it.
      */
     val stack: List<Screen> get() = _stack
+
+    private class Kept(val screen: Screen, val holder: Any)
+
+    /** The screens' state holders kept by [held]; guarded by this gate, as the stack is. Made before [init]'s refresh. */
+    private val holders = HashMap<Any, Kept>()
 
     /** The folders whose passphrase the person put off ([skipPassphrase]): left shut until the process ends. */
     private val skipped = MutableStateFlow<Set<String>>(emptySet())
@@ -144,7 +158,27 @@ class Gate(
     /** Replaces the stack with [change] of it, one change at a time, so none is lost; the result is never empty. */
     @Synchronized
     private fun changeStack(change: (List<Screen>) -> List<Screen>) {
-        _stack = change(_stack).ifEmpty { listOf(Screen.Home) }
+        val next = change(_stack).ifEmpty { listOf(Screen.Home) }
+        _stack = next
+        // A screen gone from the stack takes its state holder with it.
+        val gone = holders.filterValues { it.screen !in next }
+        for ((key, h) in gone) {
+            holders.remove(key)
+            (h.holder as? Held)?.ended()
+        }
+    }
+
+    /**
+     * [screen]'s state holder under [key], made by [make] the first time and kept while [screen] is on the stack:
+     * outside composition, because the lock takes every screen out of composition (SPEC:R11) and a folder picked
+     * meanwhile is answered to the holder once the lock opens ([FolderPicker]). When [screen] leaves the stack the holder
+     * is dropped, and [Held.ended] if it is one. Any thread.
+     */
+    @Synchronized
+    internal fun <T : Any> held(screen: Screen, key: Any = screen, make: () -> T): T {
+        @Suppress("UNCHECKED_CAST")
+        holders[key]?.let { return it.holder as T }
+        return make().also { holders[key] = Kept(screen, it) }
     }
 
     /**

@@ -38,6 +38,30 @@ class GateTest {
     }
 
     @Test
+    fun heldHolderLastsWhileItsScreenIsOnTheStack() {
+        val gate = Gate(device(), io)
+        gate.push(Screen.Settings)
+        gate.push(Screen.SyncFolders)
+        var ends = 0
+        val holder = object : Held {
+            override fun ended() {
+                ends++
+            }
+        }
+        assertTrue(holder === gate.held(Screen.SyncFolders) { holder })
+        // Kept across a push above it and any number of draws.
+        gate.push(Screen.JoinFolder)
+        assertTrue(holder === gate.held(Screen.SyncFolders) { error("made again") })
+        gate.back()
+        assertEquals(0, ends)
+        // Its screen leaves the stack: ended once, and the next one is new.
+        gate.back()
+        assertEquals(1, ends)
+        gate.push(Screen.SyncFolders)
+        assertFalse(holder === gate.held(Screen.SyncFolders) { Any() })
+    }
+
+    @Test
     fun deviceErrorDoesNotCrashAndRetries() {
         val fake = device().apply {
             addShownProfile("folder-a", "a", "Profile A")
