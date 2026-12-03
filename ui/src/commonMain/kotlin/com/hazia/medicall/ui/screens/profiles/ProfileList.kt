@@ -56,7 +56,11 @@ object ProfileListText {
     const val foldersUnread = "Couldn't read the sync folders. Add profile tries again."
     fun addTo(folder: String) = "Add a profile to $folder"
     fun settingsOf(name: String) = "Settings of $name"
-    fun bornOn(date: String) = "Born $date"
+    /**
+     * "Born 1990-04-25". A zero-width space after each hyphen lets a narrow column (200% font at 320 dp) break the
+     * date there, not inside the year ("199" / "0-04-25"); it is not drawn, and a screen reader skips it.
+     */
+    fun bornOn(date: String) = "Born ${date.replace("-", "-\u200B")}"
 }
 
 /**
@@ -160,9 +164,12 @@ private fun ProfileRow(p: ProfileView, isOpen: Boolean, onTap: () -> Unit, onSet
                 )
             }
             Column(Modifier.weight(1f)) {
+                // On the open row's container every line takes the text colour (SPEC:R122): muted text there falls
+                // under 7:1 (6.55:1 light, 4.80:1 dark in Albarello).
+                val secondary = if (isOpen) c.text else c.mutedText
                 Text(p.name, style = MedicAllTheme.type.body, color = c.text)
-                p.birthDate?.let { Text(ProfileListText.bornOn(it), style = MedicAllTheme.type.caption, color = c.mutedText) }
-                if (!p.shown) Text(ProfileListText.hidden, style = MedicAllTheme.type.caption, color = c.mutedText)
+                p.birthDate?.let { Text(ProfileListText.bornOn(it), style = MedicAllTheme.type.caption, color = secondary) }
+                if (!p.shown) Text(ProfileListText.hidden, style = MedicAllTheme.type.caption, color = secondary)
             }
             if (isOpen) {
                 Icon(painterResource(MedicAllIcons.Phosphor.Check), ProfileListText.isOpen, Modifier.size(Space.icon), tint = c.text)
