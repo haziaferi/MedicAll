@@ -60,16 +60,20 @@ object BiometricGate {
     /**
      * Shows the prompt; [passed] runs on the main thread when it succeeds, [notPassed] with the reason otherwise.
      * [lost] runs (then [notPassed]) when the key is gone or the phone's fingerprints changed: the fingerprint must
-     * be switched off until it is switched on again past the PIN.
+     * be switched off until it is switched on again past the PIN. Cancelling [signal] closes the prompt, as when the
+     * activity stops.
      */
-    fun ask(activity: Activity, title: String, cancel: String, passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit) {
+    fun ask(
+        activity: Activity, title: String, cancel: String, passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit,
+        signal: CancellationSignal = CancellationSignal(),
+    ) {
         val cipher = cipherForPrompt(notPassed, lost) ?: return
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle(title)
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             .setNegativeButton(cancel, activity.mainExecutor) { _, _ -> notPassed(cancel) }
             .build()
-        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), CancellationSignal(), activity.mainExecutor,
+        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), signal, activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val unlocked = result.cryptoObject?.cipher ?: return notPassed("The prompt returned no key.")
@@ -77,8 +81,19 @@ object BiometricGate {
                     if (works) passed() else notPassed("The fingerprint key did not open.")
                 }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = notPassed(errString.toString())
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) =
+                    onError(errorCode, errString.toString(), notPassed)
             })
+    }
+
+    /**
+     * A prompt that ends with an error: its words go to [notPassed], unless the prompt was only closed. The app closes
+     * it when it stops or asks again (CANCELED), the person by going back or tapping outside (USER_CANCELED): neither
+     * is a failed fingerprint, and the lock screen, its PIN field still there, says nothing.
+     */
+    internal fun onError(errorCode: Int, words: String, notPassed: (String) -> Unit) {
+        if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED || errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) return
+        notPassed(words)
     }
 
     /** A cipher over the existing key for the prompt to unlock, or null after [notPassed] (and [lost] when the key is gone). */

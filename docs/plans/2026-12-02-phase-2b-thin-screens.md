@@ -100,7 +100,7 @@ Nothing: the Gate is green on `main` at `ddae82d`.
 | Case | Behaviour | Test |
 |---|---|---|
 | Rotation or a dark-mode switch with timeout 0 | stays unlocked | `LockLifecycleTest.configurationChangeDoesNotLock_SPEC_R11`, Task 2 |
-| Return from the system folder picker | does not lock, and the picked folder is used | `LockLifecycleTest.ownPickerReturnDoesNotLock_SPEC_R11`, Task 2 |
+| Return from the system folder picker | locks only past the lock's timeout, like any trip away (owner, 2026-12-02); a folder picked while locked waits for the unlock and is not lost | `LockLifecycleTest.ownPickerReturnPastTimeoutLocks_SPEC_R11`, `pickResultWaitsForUnlock_SPEC_R11`, Task 2 |
 | The app relocks while a profile screen is drawn | the profile screen leaves composition, and only the lock screen is in the tree | `RootTest.relockRemovesProfileContent_SPEC_R11`, Task 1 |
 | A Recents thumbnail with the lock on | the window is secure | `MainActivityTest.windowIsSecureWhenLockOn_SPEC_R11`, Task 2 |
 | A PIN or passphrase kept in saved state | none: no secret field is saveable | `NoSaveableSecretTest`, Task 1 (scans `ui/src` for `rememberSaveable` and `rememberTextFieldState` in files that hold a secret field) |
@@ -217,7 +217,7 @@ The owner accepted these five defaults (2026-12-02). They remain provisional, as
 - `open class MedicAllApp : Application`:
   - `open fun makeDevice(): DevicePort` (default `DeviceAdapter(AndroidDevice(this), this)`);
   - `val gate: Gate by lazy { Gate(makeDevice(), Dispatchers.IO) }`;
-  - `var ownPickerOpen: Boolean`.
+  - the pending folder pick, held by the process (`pickStarted`, `pickReturned`, `pickFailed`, `ownPickerOpen` read-only): a result whose activity is gone releases only a grant that pick made, and a folder picked while the lock is closed waits for the unlock (owner, 2026-12-02).
   Robolectric tests use `@Config(application = TestMedicAllApp::class)`, whose `makeDevice()` returns a fake;
 - `class DeviceAdapter(device: AndroidDevice, context: Context) : DevicePort` (maps `Unlock`, `Module`, `SyncReport` and `SafTree.reachable()`);
 - `class ActivityFingerprint(activity: ComponentActivity) : FingerprintPort` over `BiometricGate`, keeping the `CancellationSignal` and cancelling it in `onStop`;
@@ -227,10 +227,10 @@ The owner accepted these five defaults (2026-12-02). They remain provisional, as
   - `FLAG_SECURE` set before `setContent` and cleared only while `lock.isOn` is false (SPEC:R11);
   - `gate.attach(ActivityFingerprint(this), picker)` in `onCreate`, and `gate.detach()` in `onDestroy`;
   - `setContent { MedicAllTheme(...) { Root(app.gate) } }`;
-  - its `FolderPicker` uses `registerForActivityResult(OpenDocumentTree())`, sets `ownPickerOpen` around the picker, and takes read and write persistable permission;
+  - its `FolderPicker` uses `registerForActivityResult(OpenDocumentTree())`, hands the pick to `MedicAllApp`'s holder, and takes read and write persistable permission;
 - `class LockLifecycle(lock: AppLock, app: MedicAllApp) : DefaultLifecycleObserver` on `ProcessLifecycleOwner`:
   - `onStop` → `lock.onBackground()`;
-  - `onStart` → `lock.onForeground()` unless `ownPickerOpen`, then `gate.refresh()`;
+  - `onStart` → `lock.onForeground()`, then `gate.refresh()`. The app's own folder picker is a trip away like any other: the owner capped its grace at the lock's timeout (2026-12-02), which is what `onForeground` already does, so there is no exemption;
 - the manifest's `android:dataExtractionRules`, excluding everything.
 
 - [ ] Add `androidx-lifecycle-process`, pinned to the lifecycle version `./gradlew :android:dependencies` already resolves through activity-compose, so no second lifecycle version enters.
@@ -240,7 +240,7 @@ The owner accepted these five defaults (2026-12-02). They remain provisional, as
   - `MainActivityTest.dataExtractionExcludesAll_SPEC_R10`;
   - `LockLifecycleTest.configurationChangeDoesNotLock_SPEC_R11` (timeout 0, `scenario.recreate()`, still unlocked);
   - `LockLifecycleTest.backgroundPastTimeoutLocks_SPEC_R11`;
-  - `LockLifecycleTest.ownPickerReturnDoesNotLock_SPEC_R11`.
+  - `LockLifecycleTest.ownPickerReturnPastTimeoutLocks_SPEC_R11` and `pickResultWaitsForUnlock_SPEC_R11` (owner, 2026-12-02; replaced `ownPickerReturnDoesNotLock`).
   - `ManifestTest.noInternetPermission_SPEC_R12` must stay green.
 - [ ] Run `./gradlew :android:testDebugUnitTest --tests '*MainActivityTest*' --tests '*LockLifecycleTest*'`. Expected: compile failure on `MedicAllApp`.
 - [ ] Write the code.

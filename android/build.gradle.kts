@@ -33,8 +33,11 @@ dependencies {
     implementation(project(":data"))
     implementation(project(":ui"))
     implementation(libs.androidx.activity.compose)
+    // The app lock follows the process, not one activity (SPEC:R11).
+    implementation(libs.androidx.lifecycle.process)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)

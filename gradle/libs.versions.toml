@@ -29,6 +29,8 @@ composeMultiplatform = "1.12.0"
 # Compose Multiplatform's Material 3 is versioned on its own; 1.9.0 is its latest stable release.
 composeMaterial3 = "1.9.0"
 activityCompose = "1.13.0"
+# The lifecycle version activity-compose 1.13.0 already resolves (./gradlew :android:dependencies): no second one enters.
+lifecycle = "2.9.4"
 
 [libraries]
 sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
@@ -56,6 +58,7 @@ compose-ui-test = { group = "org.jetbrains.compose.ui", name = "ui-test", versio
 compose-components-resources = { group = "org.jetbrains.compose.components", name = "components-resources", version.ref = "composeMultiplatform" }
 compose-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMaterial3" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycle" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
