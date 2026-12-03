@@ -386,8 +386,9 @@ internal class LockModel(
                 startWait(lock.waitLeft().takeIf { it > 0 } ?: AppLock.FIRST_WAIT)
             }
             is Verdict.Wait -> {
-                // The screen follows any running wait (read at open, then on the lock's clock) and takes no try during
-                // it, so a Wait answer here is this wrong try starting the next, longer wait: said in words (SPEC:R119).
+                // Usually this wrong try starting the next, longer wait: the screen follows any running wait (read at
+                // open, then on the lock's clock) and takes no try during it. A try sent before the screen has read a
+                // wait already running is answered Wait untried, and these words then call it wrong (refinement W1).
                 message = LockMessage(if (forgotten) ForgotPinText.wrongWait else LockScreenText.wrongWait)
                 startWait(verdict.millis)
             }
