@@ -107,7 +107,7 @@ Nothing: the Gate is green on `main` at `ddae82d`.
 | A passphrase under 12 characters | Continue stays disabled; a line says "At least 12 characters" | `FirstRunTest.shortPassphraseIsRefused`, Task 3 |
 | Joining before the other device's key file has arrived | "The key from your other device hasn't arrived yet. Let Syncthing finish, then try again." Nothing is written | `FirstRunTest.keyNotArrivedExplains`, Task 3 |
 | A wrong passphrase on join | words and an icon; the field is kept; nothing is written | `FirstRunTest.wrongPassphraseExplains`, Task 3 |
-| The 6th wrong PIN | the keyboard closes, the field is disabled, "Try again in 0:30" and the ring show | `LockScreenTest.waitClosesKeyboardAndCounts_SPEC_R119`, Task 4 |
+| The 5th wrong PIN (SPEC:R11: 5 free tries, then the 30-second wait) | the keyboard closes, the field is disabled, "Try again in 0:30" and the ring show; the countdown follows the lock's clock, and a wait running at open shows too | `LockScreenTest.waitClosesKeyboardAndCounts_SPEC_R119`, `countdownFollowsTheLocksClock_SPEC_R119`, `waitRunningAtOpenShows_SPEC_R119`, Task 4 |
 | Forgot PIN with a wrong passphrase | stays locked; says so | `LockScreenTest.forgotPinWrongPassphraseStaysLocked_SPEC_R11`, Task 4 |
 | A fingerprint key invalidated (new fingerprint enrolled) | fingerprint turns off and the PIN field stays; says so once | `LockScreenTest.lostFingerprintFallsBackToPin`, Task 4 |
 | A birth date after today or before 1900-01-01 | refused with words; nothing saved | `ProfileDetailTest.birthDateOutOfRangeRefused_SPEC_R14`, Task 5 |

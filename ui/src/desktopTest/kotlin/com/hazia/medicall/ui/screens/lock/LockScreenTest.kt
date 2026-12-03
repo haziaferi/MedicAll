@@ -5,7 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -30,10 +33,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.KeyboardType
 import com.hazia.medicall.core.lock.LockState
 import com.hazia.medicall.core.lock.Verdict
@@ -56,7 +61,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** The lock screen and Forgot PIN (SPEC:R11, SPEC:R119, SPEC:R122). Invented names only (SPEC:R06). */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class LockScreenTest {
 
     private val pin = "1234"
@@ -79,9 +84,12 @@ class LockScreenTest {
         }
     }
 
+    /** The device [device] made last, whose lock clock [tick] moves. */
+    private lateinit var lastDevice: FakeDevice
+
     /** A device whose lock is on with [pin] (so it starts locked), with two open folders and one shown profile. */
     private fun device(lock: LockState = FakeDevice.pinnedLock(pin)) =
-        FakeDevice(lock).apply {
+        FakeDevice(lock).also { lastDevice = it }.apply {
             addFolder("folder-a", "Folder A")
             addFolder("folder-b", "Folder B")
             addShownProfile("folder-a", "profile-a", profileName)
@@ -105,6 +113,21 @@ class LockScreenTest {
         waitForIdle()
     }
 
+    /** With the clock held: the device answers and the screen draws, a few rounds over. */
+    private fun ComposeUiTest.settle() {
+        repeat(3) {
+            io.run()
+            mainClock.advanceTimeByFrame()
+        }
+    }
+
+    /** The screen's clock moves [screenMillis] while the lock's own moves [lockMillis], then the screen catches up. */
+    private fun ComposeUiTest.tick(screenMillis: Long, lockMillis: Long) {
+        lastDevice.clock += lockMillis
+        mainClock.advanceTimeBy(screenMillis)
+        settle()
+    }
+
     /** The one text field on screen, enabled or not (a disabled one has no SetText action). */
     private fun ComposeUiTest.field(): SemanticsNodeInteraction =
         onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
@@ -126,13 +149,22 @@ class LockScreenTest {
     @Test
     fun pinFieldUsesNumberPasswordKeyboard_SPEC_R119() = runComposeUiTest {
         val gate = Gate(device(), io)
-        show(gate)
+        // What the field itself asks of the system keyboard when it starts typing.
+        val asked = mutableListOf<ImeOptions>()
+        val watch = PlatformTextInputInterceptor { request, next ->
+            asked += request.imeOptions
+            next.startInputMethod(request)
+        }
+        show(gate) { InterceptPlatformTextInput(watch) { Root(gate) } }
         deviceAnswers()
-        // The system number keyboard, masked, with Done as its action (SPEC:R119; owner's answer 1, 2026-12-02).
-        assertEquals(KeyboardType.NumberPassword, PinKeyboard.keyboardType)
-        assertEquals(ImeAction.Done, PinKeyboard.imeAction)
-        field().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
         field().assertIsFocused()
+        field().performTextInput("1")
+        // The system number keyboard, masked, with Done as its action (SPEC:R119; owner's answer 1, 2026-12-02).
+        assertTrue(asked.isNotEmpty(), "the focused field opens the keyboard")
+        assertEquals(KeyboardType.NumberPassword, asked.last().keyboardType)
+        assertEquals(ImeAction.Done, asked.last().imeAction)
+        field().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        field().performTextClearance()
         onNodeWithText(LockScreenText.title).assert(isHeading())
         // No keypad of its own: no digit is a button.
         for (digit in 0..9) onAllNodes(hasClickAction() and hasText("$digit")).assertCountEquals(0)
@@ -192,15 +224,19 @@ class LockScreenTest {
 
     @Test
     fun waitClosesKeyboardAndCounts_SPEC_R119() = runComposeUiTest {
-        // Five wrong PINs already: the 6th try meets a 30-second wait (SPEC:R11).
-        val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 5, lastWrongAtElapsed = 0L))
+        // The 5th wrong PIN starts the first wait, 30 seconds (SPEC:R11).
+        val fake = device()
         val gate = Gate(fake, io)
         val keyboard = FakeKeyboard()
         show(gate, keyboard)
         deviceAnswers()
+        repeat(4) { enterPin("9999") }
+        onNodeWithText(LockScreenText.wrong(1)).assertExists()
+        assertEquals(0, keyboard.hides)
         mainClock.autoAdvance = false
         enterPin("9999")
-        mainClock.advanceTimeByFrame()
+        settle()
+        onNodeWithText(LockScreenText.wrongNoTries).assertExists()
         assertTrue(keyboard.hides > 0, "the keyboard is closed")
         field().assertIsNotEnabled()
         onNodeWithText("Try again in 0:30").assertExists()
@@ -210,37 +246,77 @@ class LockScreenTest {
         onNode(announced and SemanticsMatcher("says the start") { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Try again in 0:30") == true
         }).assertExists()
+        // The lock agrees: a try now meets the wait.
+        assertEquals(Verdict.Wait(30_000), fake.lock.unlock(pin.toCharArray()))
 
-        mainClock.advanceTimeBy(1_000)
+        tick(screenMillis = 1_000, lockMillis = 1_000)
         onNodeWithText("Try again in 0:29").assertExists()
 
-        fake.clock += 30_000
-        mainClock.advanceTimeBy(29_000)
-        mainClock.autoAdvance = true
-        waitForIdle()
+        tick(screenMillis = 29_000, lockMillis = 29_000)
         onNodeWithText(LockScreenText.waitOver).assertExists()
         onNodeWithTag(LockScreenTags.ring).assertDoesNotExist()
         field().assertIsEnabled()
+        mainClock.autoAdvance = true
         enterPin(pin)
         assertEquals(GateState.Ready, gate.state.value)
     }
 
     @Test
-    fun fifthWrongPinStartsTheWait_SPEC_R11() = runComposeUiTest {
+    fun countdownFollowsTheLocksClock_SPEC_R119() = runComposeUiTest {
         val fake = device()
         val gate = Gate(fake, io)
         show(gate)
         deviceAnswers()
         repeat(4) { enterPin("9999") }
-        onNodeWithText(LockScreenText.wrong(1)).assertExists()
         mainClock.autoAdvance = false
         enterPin("9999")
-        mainClock.advanceTimeByFrame()
-        onNodeWithText(LockScreenText.wrongNoTries).assertExists()
+        settle()
+        onNodeWithText("Try again in 0:30").assertExists()
+        // The phone sleeps through the wait: the lock's clock runs on, the screen's `delay` barely moves.
+        tick(screenMillis = 1_000, lockMillis = 30_000)
+        onNodeWithText(LockScreenText.waitOver).assertExists()
+        field().assertIsEnabled()
+        // And a screen clock that runs ahead of the lock does not end the wait early: a 6th wrong PIN waits a minute.
+        enterPin("9999")
+        settle()
+        // That wrong PIN is said in words too, not only by the countdown (SPEC:R119), and not in red.
+        onNodeWithText(LockScreenText.wrongWait).assertExists()
+        assertEquals(colours.text, colourOf(LockScreenText.wrongWait))
+        tick(screenMillis = 30_000, lockMillis = 0)
+        onNodeWithText("Try again in 1:00").assertExists()
+        field().assertIsNotEnabled()
+    }
+
+    @Test
+    fun waitRunningAtOpenShows_SPEC_R119() = runComposeUiTest {
+        // A wait ran when the app was closed (five wrong PINs, ten seconds ago).
+        val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 5, lastWrongAtElapsed = 0L)).apply { clock = 10_000 }
+        val gate = Gate(fake, io)
+        val keyboard = FakeKeyboard()
+        mainClock.autoAdvance = false
+        show(gate, keyboard)
+        settle()
+        onNodeWithText("Try again in 0:20").assertExists()
+        field().assertIsNotEnabled()
+        assertTrue(keyboard.hides > 0, "the keyboard is closed")
+    }
+
+    @Test
+    fun checkFailureIsNotRedAndShowsTheWaitItStarted_SPEC_R119() = runComposeUiTest {
+        // Four wrong PINs; the 5th check throws, which the lock counts as a wrong try (AppLock) and starts the wait.
+        val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 4, lastWrongAtElapsed = 0L))
+        val gate = Gate(fake, io)
+        show(gate) { LockScreen(gate, unlock = { fake.lock.removeForgottenPinIf { error("the check failed (scripted)") } }) }
+        deviceAnswers()
+        mainClock.autoAdvance = false
+        enterPin("9999")
+        settle()
+        onNodeWithText(LockScreenText.couldNotCheck).assertExists()
+        // No red on the lock screen (SPEC:R119): the text colour, with the Info icon.
+        assertEquals(colours.text, colourOf(LockScreenText.couldNotCheck))
+        onNodeWithTag(LockScreenTags.info, useUnmergedTree = true).assertExists()
         onNodeWithText("Try again in 0:30").assertExists()
         field().assertIsNotEnabled()
-        // The lock agrees: a try now meets the wait.
-        assertEquals(Verdict.Wait(30_000), fake.lock.unlock(pin.toCharArray()))
     }
 
     @Test
@@ -388,12 +464,10 @@ class LockScreenTest {
     fun noTextCutDuringWait_SPEC_R115() = runComposeUiTest {
         val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 9, lastWrongAtElapsed = 0L))
         val gate = Gate(fake, io)
-        setLargeFontContent { Root(gate) }
-        deviceAnswers()
         mainClock.autoAdvance = false
-        enterPin("9999")
-        mainClock.advanceTimeByFrame()
-        // Nine wrong tries: the fourth doubling, eight minutes.
+        setLargeFontContent { Root(gate) }
+        settle()
+        // Nine wrong tries, the wait running at open: the fourth doubling, eight minutes.
         onNodeWithText("Try again in 8:00").assertExists()
         assertNoTextCut()
     }

@@ -50,6 +50,9 @@ object ForgotPinText {
         "That passphrase doesn't open a sync folder on this phone. $triesLeft ${if (triesLeft == 1) "try" else "tries"} left before a wait."
 
     const val wrongNoTries = "That passphrase doesn't open a sync folder on this phone. That was the last free try, so there is a wait."
+
+    /** A wrong passphrase after the free tries: each starts a longer wait (SPEC:R11). */
+    const val wrongWait = "That passphrase doesn't open a sync folder on this phone. There is a wait before the next try."
 }
 
 /** The passphrase's keyboard: masked text, with Done submitting. */

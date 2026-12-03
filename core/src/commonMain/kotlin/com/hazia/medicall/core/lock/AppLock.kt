@@ -43,7 +43,7 @@ class AppLock(
 
     /** Whether the lock is on and opens with the fingerprint too: the lock screen offers it only then (SPEC:R119). */
     val fingerprintOn: Boolean
-        @Synchronized get() = isOn && state.fingerprint
+        get() = state.let { it.pinHash != null && it.fingerprint }
 
     /** True while the screens must ask for the PIN; a lock that is on starts locked. Read from any thread. */
     @Volatile
@@ -186,6 +186,19 @@ class AppLock(
         if (onlyWhenOff) check(!isOn) { "a PIN is already set: change it instead" }
         update(state.copy(pinHash = fresh.hash, salt = fresh.salt, wrongTries = 0, lastWrongAtElapsed = null))
         if (onlyWhenOff) isLocked = false
+    }
+
+    /**
+     * Milliseconds left of the wait now running, 0 when none, on the lock's own clock: the lock screen shows it and
+     * follows it, so time slept through counts (SPEC:R119). It only reads: a clock now below the last wrong try (a
+     * reboot) reports the wait in full, as the next try would start it again.
+     */
+    @Synchronized fun waitLeft(): Long {
+        if (!isOn || state.wrongTries < FREE_TRIES) return 0
+        val last = state.lastWrongAtElapsed ?: return 0
+        val now = elapsedMillis()
+        if (now < last) return waitAfter(state.wrongTries)
+        return (last + waitAfter(state.wrongTries) - now).coerceAtLeast(0)
     }
 
     /** Milliseconds left of the wait the wrong tries so far impose; a clock now below the last wrong try (a reboot) starts it again. */

@@ -20,6 +20,28 @@ class AppLockTest {
     private val MINUTE = 60_000L
 
     @Test
+    fun waitLeftReadsTheRunningWait_SPEC_R119() {
+        assertEquals(0, lock().waitLeft(), "no PIN, no wait")
+        lock().setPin(pin)
+        val l = lock()
+        repeat(4) { l.unlock(pin("1111")) }
+        assertEquals(0, l.waitLeft(), "four wrong PINs: no wait yet")
+        assertEquals(Verdict.Wrong(0), l.unlock(pin("1111")))
+        assertEquals(30 * SECOND, l.waitLeft(), "the 5th wrong PIN starts the first wait")
+        now += 10 * SECOND
+        assertEquals(20 * SECOND, l.waitLeft())
+        val before = saved
+        // It only reads: nothing is saved, and a clock below the last wrong try (a reboot) gives the wait in full.
+        now -= 20 * SECOND
+        assertEquals(30 * SECOND, l.waitLeft())
+        assertEquals(before, saved)
+        now += 60 * SECOND
+        assertEquals(0, l.waitLeft())
+        assertEquals(Verdict.Ok, l.unlock(pin))
+        assertEquals(0, l.waitLeft())
+    }
+
+    @Test
     fun aPinIsFourToSixDigits_SPEC_R11() {
         for (bad in listOf("123", "1234567", "12a4", "")) {
             assertFailsWith<IllegalArgumentException>(bad) { lock().setPin(pin(bad)) }

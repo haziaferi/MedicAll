@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -68,6 +67,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 
 object LockScreenText {
@@ -81,6 +81,9 @@ object LockScreenText {
     fun wrong(triesLeft: Int) = "Wrong PIN. $triesLeft ${if (triesLeft == 1) "try" else "tries"} left before a wait."
 
     const val wrongNoTries = "Wrong PIN. That was the last free try, so there is a wait."
+
+    /** A wrong PIN after the free tries: each starts a longer wait (SPEC:R11). */
+    const val wrongWait = "Wrong PIN. There is a wait before the next try."
 
     /** The wait in words, as m:ss rounded up (SPEC:R119). */
     fun tryAgainIn(millis: Long): String {
@@ -129,6 +132,7 @@ internal fun LockScreen(gate: Gate, unlock: (CharArray) -> Verdict) {
     val port = gate.fingerprint
     var forgot by remember { mutableStateOf(false) }
 
+    LaunchedEffect(model) { model.readRunningWait() }
     WaitTicker(model)
     if (forgot) {
         ForgotPin(model, port, onBack = { forgot = false; model.clearMessage() })
@@ -209,8 +213,8 @@ internal fun LockColumn(content: @Composable () -> Unit) {
 internal fun LockMessages(model: LockModel) {
     val c = MedicAllTheme.colours
     model.message?.let { message ->
-        // A wrong PIN or passphrase is not an error (SPEC:R119, SPEC:R122): the text colour. A failure of the app is.
-        InfoLine(message.words, if (message.isFailure) c.error else c.text)
+        // The lock screen uses no red (SPEC:R119): a wrong PIN or passphrase, and a check that failed, in the text colour.
+        InfoLine(message.words)
     }
     if (model.waiting) {
         val announced = remember(model.waitStarts) { LockScreenText.tryAgainIn(model.waitTotal) }
@@ -238,14 +242,15 @@ internal fun LockMessages(model: LockModel) {
             )
         }
     } else if (model.waitEnds > 0) {
-        InfoLine(LockScreenText.waitOver, c.text)
+        InfoLine(LockScreenText.waitOver)
     }
-    if (model.fingerprintLost) InfoLine(LockScreenText.fingerprintLost, c.text)
+    if (model.fingerprintLost) InfoLine(LockScreenText.fingerprintLost)
 }
 
-/** [words] with the Info icon, in [colour], as a polite live region. */
+/** [words] with the Info icon, in the text colour, as a polite live region. */
 @Composable
-private fun InfoLine(words: String, colour: Color) {
+private fun InfoLine(words: String) {
+    val colour = MedicAllTheme.colours.text
     Row(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(Space.steps(2)),
@@ -275,11 +280,14 @@ private fun WaitTicker(model: LockModel) {
 }
 
 /** What the screen says under the field. */
-internal class LockMessage(val words: String, val isFailure: Boolean = false)
+internal class LockMessage(val words: String)
 
 /**
  * The lock screen's state and its calls to the lock: each try runs on the gate's IO dispatcher, never in a composable.
  * The typed secret is copied into a [CharArray] that is cleared once the try is over, and the field is emptied at once.
+ * Compose's [TextFieldState] itself keeps the typed text in Strings, which cannot be zeroed: they stay in memory until
+ * the garbage collector reclaims them. A wait is read from the lock's own clock ([AppLock.waitLeft]), at open and on
+ * each tick, so time the phone slept through counts.
  * After an unlock or a removed PIN the gate is refreshed, which takes the lock screen away (SPEC:R11).
  */
 internal class LockModel(
@@ -351,7 +359,10 @@ internal class LockModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                message = LockMessage(LockScreenText.couldNotCheck, isFailure = true)
+                message = LockMessage(LockScreenText.couldNotCheck)
+                // A check that throws counts as a wrong try (AppLock), so it may have started a wait: show it.
+                val left = runCatching { lock.waitLeft() }.getOrDefault(0L)
+                if (left > 0) startWait(left)
             } finally {
                 busy = false
             }
@@ -372,10 +383,12 @@ internal class LockModel(
             } else {
                 // The last free try: the lock's first wait has just started (SPEC:R11).
                 message = LockMessage(if (forgotten) ForgotPinText.wrongNoTries else LockScreenText.wrongNoTries)
-                startWait(AppLock.FIRST_WAIT)
+                startWait(lock.waitLeft().takeIf { it > 0 } ?: AppLock.FIRST_WAIT)
             }
             is Verdict.Wait -> {
-                message = null
+                // The screen follows any running wait (read at open, then on the lock's clock) and takes no try during
+                // it, so a Wait answer here is this wrong try starting the next, longer wait: said in words (SPEC:R119).
+                message = LockMessage(if (forgotten) ForgotPinText.wrongWait else LockScreenText.wrongWait)
                 startWait(verdict.millis)
             }
         }
@@ -387,14 +400,32 @@ internal class LockModel(
         waitStarts++
     }
 
-    /** Runs the wait down, a second at a time on the displayed whole seconds. */
+    /** Shows a wait already running when the screen opens (after a restart or a rotation), read from the lock. */
+    suspend fun readRunningWait() {
+        val left = lockWaitLeft() ?: return
+        if (left > 0 && !waiting) startWait(left)
+    }
+
+    /**
+     * Runs the wait down to the displayed whole seconds, reading the time left from the lock's clock after each step:
+     * `delay` stops while the phone sleeps, the lock's clock does not (SPEC:R119).
+     */
     suspend fun countDown() {
         while (waitLeft > 0) {
             val step = (waitLeft % 1000).let { if (it == 0L) 1000L else it }
             delay(step)
-            waitLeft -= step
+            waitLeft = lockWaitLeft() ?: (waitLeft - step).coerceAtLeast(0)
         }
         waitEnds++
+    }
+
+    /** The lock's wait left, read on the gate's IO dispatcher; null when it could not be read. */
+    private suspend fun lockWaitLeft(): Long? = try {
+        withContext(gate.io) { lock.waitLeft() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /** Shows the system prompt: a pass unlocks; a lost key turns the fingerprint off and falls back to the PIN. */
@@ -409,7 +440,7 @@ internal class LockModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        message = LockMessage(LockScreenText.couldNotCheck, isFailure = true)
+                        message = LockMessage(LockScreenText.couldNotCheck)
                     }
                 }
             },
@@ -424,7 +455,8 @@ internal class LockModel(
                     } catch (_: Exception) {
                         // The key is gone either way; the switch is set again from Settings.
                     }
-                    port.forget()
+                    // A key store that throws here must not end the app: the key is unusable either way.
+                    runCatching { port.forget() }
                 }
             },
         )
