@@ -107,7 +107,7 @@ Nothing: the Gate is green on `main` at `ddae82d`.
 | A passphrase under 12 characters | Continue stays disabled; a line says "At least 12 characters" | `FirstRunTest.shortPassphraseIsRefused`, Task 3 |
 | Joining before the other device's key file has arrived | "The key from your other device hasn't arrived yet. Let Syncthing finish, then try again." Nothing is written | `FirstRunTest.keyNotArrivedExplains`, Task 3 |
 | A wrong passphrase on join | words and an icon; the field is kept; nothing is written | `FirstRunTest.wrongPassphraseExplains`, Task 3 |
-| The 6th wrong PIN | the keyboard closes, the field is disabled, "Try again in 0:30" and the ring show | `LockScreenTest.waitClosesKeyboardAndCounts_SPEC_R119`, Task 4 |
+| The 5th wrong PIN (SPEC:R11: 5 free tries, then the 30-second wait) | the keyboard closes, the field is disabled, "Try again in 0:30" and the ring show; the countdown follows the lock's clock, and a wait running at open shows too | `LockScreenTest.waitClosesKeyboardAndCounts_SPEC_R119`, `countdownFollowsTheLocksClock_SPEC_R119`, `waitRunningAtOpenShows_SPEC_R119`, Task 4 |
 | Forgot PIN with a wrong passphrase | stays locked; says so | `LockScreenTest.forgotPinWrongPassphraseStaysLocked_SPEC_R11`, Task 4 |
 | A fingerprint key invalidated (new fingerprint enrolled) | fingerprint turns off and the PIN field stays; says so once | `LockScreenTest.lostFingerprintFallsBackToPin`, Task 4 |
 | A birth date after today or before 1900-01-01 | refused with words; nothing saved | `ProfileDetailTest.birthDateOutOfRangeRefused_SPEC_R14`, Task 5 |
@@ -126,9 +126,9 @@ Nothing: the Gate is green on `main` at `ddae82d`.
 - 4 follows R122's own wording ("what the person entered"); R119's exemption covers only unlocking.
 - 5 adds controls to the band without removing anything R116 requires.
 
-These remain provisional, as the whole layout pass is.
+The owner accepted these five defaults (2026-12-02). They remain provisional, as the whole layout pass is.
 
-1. **Unlock button on the lock screen?** Planned as the keyboard's Done key only, as R119 lists no button (provisional, Task 4). A visible "Unlock" button helps switch-access users and needs an R119 ruling.
+1. **Unlock button on the lock screen?** Planned as the keyboard's Done key only, as R119 lists no button (provisional, Task 4). A visible "Unlock" button helps switch-access users and needs an R119 ruling. **Answered (owner, 2026-12-02):** the Done key only, no visible button.
 2. **What is "Sync now" called?** Planned as "Check folder now" (provisional, Task 6). The app only reads the folder; Syncthing does the moving.
 3. **Switching profiles from the band?** Planned through Settings → Profiles (provisional, Task 5). With a ruling on R116, tapping the profile name in the band could open a sheet of the shown profiles (2 taps).
 4. **First-run mismatch colour:** planned as the error colour with an icon and words (provisional, Task 3), as R122 reads "what the person entered". The alternative is the text colour, as on the lock screen.

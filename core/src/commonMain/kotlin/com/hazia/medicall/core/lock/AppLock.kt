@@ -41,8 +41,9 @@ class AppLock(
     /** The timeout chosen, one of [TIMEOUTS], in minutes; kept while the lock is off. For the settings screen. */
     val timeoutMinutes: Int get() = state.timeoutMinutes
 
-    /** Whether the fingerprint opens the lock too. For the settings screen. */
-    val fingerprintOn: Boolean get() = state.fingerprint
+    /** Whether the lock is on and opens with the fingerprint too: the lock screen offers it only then (SPEC:R119). */
+    val fingerprintOn: Boolean
+        get() = state.let { it.pinHash != null && it.fingerprint }
 
     /** True while the screens must ask for the PIN; a lock that is on starts locked. Read from any thread. */
     @Volatile
@@ -186,6 +187,14 @@ class AppLock(
         update(state.copy(pinHash = fresh.hash, salt = fresh.salt, wrongTries = 0, lastWrongAtElapsed = null))
         if (onlyWhenOff) isLocked = false
     }
+
+    /**
+     * Milliseconds left of the wait now running, 0 when none, on the lock's own clock: the lock screen shows it and
+     * follows it, so time slept through counts (SPEC:R119). A clock now below the last wrong try (a reboot) starts the
+     * wait again from now and saves that, as a try would: read-only, the screen would show the full wait until the
+     * phone had been up longer than before the reboot, with no way to try (Forgot PIN waits too).
+     */
+    @Synchronized fun waitLeft(): Long = if (isOn) remainingWait() else 0
 
     /** Milliseconds left of the wait the wrong tries so far impose; a clock now below the last wrong try (a reboot) starts it again. */
     private fun remainingWait(): Long {

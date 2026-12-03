@@ -1628,13 +1628,13 @@ Every Material 3 type role takes one of these, so Compose draws nothing in its d
 
 ### D-R119 · Lock screen look
 
-**Rule:** The lock screen shows the wordmark, a PIN field that opens the phone's own number keyboard (on Windows, the physical keyboard), a "Use fingerprint" button when fingerprint is on, and a "Forgot your PIN?" link; it has no keypad of its own. A wrong PIN is shown in words with an information icon, and a wait shows a countdown ring in the accent with the keyboard closed; no red is used.
+**Rule:** The lock screen shows the wordmark, a PIN field that opens the phone's own number keyboard (on Windows, the physical keyboard), a "Use fingerprint" button when fingerprint is on, and a "Forgot your PIN?" link; it has no keypad of its own. A wrong PIN is shown in words with an information icon, and a wait shows a countdown ring in the accent with the keyboard closed; no red is used, not even when a check fails, which is shown in words with an information icon in the text colour (the one exception to R122).
 
-**Why:** The system keyboard is the one the person knows and already fits their accessibility settings (owner, 2026-11-25).
+**Why:** The system keyboard is the one the person knows and already fits their accessibility settings (owner, 2026-11-25). A failed check is shown without red too (owner's ruling, 2026-12-02).
 
-**Acceptance:** On the phones of R09, focusing the PIN field opens the system number keyboard, and the wait state shows the time left both in words and as the ring.
+**Acceptance:** On the phones of R09, focusing the PIN field opens the system number keyboard, and the wait state shows the time left both in words and as the ring; nothing on the lock screen is drawn in the error colour.
 
-**Since:** 2026-11-25 · owner · agreed rewording
+**Since:** 2026-12-02 · owner · agreed rewording
 
 ### D-R120 · Week strip
 
@@ -1683,7 +1683,7 @@ Every Material 3 type role takes one of these, so Compose draws nothing in its d
 
 ### D-R122 · State colours
 
-**Rule:** Each palette and mode has the five state colours, three containers and the disabled fill in Values, each used as Values' first table says. The error colour is the only red in the app and marks only something that went wrong in the app or in what the person entered, always with an information icon and words; a wrong PIN (R119), a missed dose, a result outside its range and any scale end are not errors. Every Material 3 colour role is set as in Values, so none keeps a Material default.
+**Rule:** Each palette and mode has the five state colours, three containers and the disabled fill in Values, each used as Values' first table says. The error colour is the only red in the app and marks only something that went wrong in the app or in what the person entered, always with an information icon and words, except on the lock screen, which uses no red (R119); a wrong PIN (R119), a missed dose, a result outside its range and any scale end are not errors. Every Material 3 colour role is set as in Values, so none keeps a Material default.
 
 **Why:** Compose fills any unset role with Material's purple and red, and the owner wants neither: red only for actual errors, and every other state colour derived from the palette (owner, 2026-11-26).
 
@@ -1761,9 +1761,9 @@ Text on each of the three containers takes the text colour; Material's error con
 
 **Evidence:** Searched per palette and mode with color-optimization-core's colour maths against each whole palette on 2026-11-26 and shown in `docs/design/states.png`: links 7.8 to 11.5:1, errors 9.0 to 14.0:1 (4.55 and 4.9:1 in the two dark exceptions), focus 3.1 to 12.5:1, switches 3.7 to 7.4:1 and disabled 2.7 to 3.8:1 on the card, with every separation at 10.5 ΔE2000 or more. At 7:1 the dark-mode red of Capsule and Murano landed on their own rose and pink, so the owner took 4.5:1 there. Murano's link, focus and switch sit in its green main colour's family; R121's no-green floor is for scale colours only. A third read (owner, 2026-11-26) found that a container in the card colour hid every selected state and that two mapped pairs failed: a snackbar's action, the link on the text colour, at 1.3 to 1.9:1, and text on the accent at 1.4 to 1.8:1 in dark mode. The containers and the disabled fill were then searched the same way and shown in `docs/design/containers.png`: text on the containers 7.1 to 14.1:1, a snackbar's action in the other mode's link 6.5 to 9.9:1, and disabled labels on the disabled fill 2.55 to 3.6:1. The owner asked for a more visible disabled fill than the first search's, 3 to 5 ΔE2000 from the card; in Capsule dark a fill further than 5.4 from the card would drop its label below 2.5:1. Building the Compose theme found Material 3 1.9's twelve fixed roles, used by its expressive components, unnamed here; the owner gave them the containers and the text colour (owner, 2026-11-26).
 
-**Acceptance:** The Compose theme sets every ColorScheme role from these tables and no colour literal appears outside it; a form that cannot be saved shows its message in the error colour with the icon; a wrong PIN, a missed dose and an out-of-range result show no error colour; a selected chip and the selected navigation item show their container and their non-colour mark in every palette.
+**Acceptance:** The Compose theme sets every ColorScheme role from these tables and no colour literal appears outside it; a form that cannot be saved shows its message in the error colour with the icon; nothing on the lock screen (a wrong PIN included), no missed dose and no out-of-range result shows the error colour; a selected chip and the selected navigation item show their container and their non-colour mark in every palette.
 
-**Since:** 2026-11-27 · owner · agreed rewording
+**Since:** 2026-12-02 · owner · agreed rewording
 
 ### D-R94 · Today screen
 
@@ -1966,10 +1966,10 @@ Text on each of the three containers takes the text colour; Material's error con
 - R116 · Shape, space and the band: With one shown profile the band reads the screen's title; once a second shown profile exists, every band leads with the open profile's name, except on the profile list and device settings; no main screen has a wordmark row; on the phones of R09 the status bar icons read against the band in light and dark.
 - R117 · Icons: No icon from another set appears in the app, the three dose states are told apart in greyscale, and no icon takes a colour its text would not, except the taken and error icons; in greyscale the selected navigation item is told from the others by its filled icon.
 - R118 · Launcher icon: The Android build's adaptive icon matches `docs/design/launcher.svg`, with `launcher-foreground.svg` as its foreground; no mask on the phones of R09 clips any part of it; the splash screen shows the foreground on #3C5DB9 in light and dark.
-- R119 · Lock screen look: On the phones of R09, focusing the PIN field opens the system number keyboard, and the wait state shows the time left both in words and as the ring.
+- R119 · Lock screen look: On the phones of R09, focusing the PIN field opens the system number keyboard, and the wait state shows the time left both in words and as the ring; nothing on the lock screen is drawn in the error colour.
 - R120 · Week strip: In greyscale the four states and today are told apart.
 - R121 · Scale colours: The Compose theme defines exactly these colours per palette and mode; a chart of five trackers names every line, and no two of its trackers share both colour and marker shape.
-- R122 · State colours: The Compose theme sets every ColorScheme role from these tables and no colour literal appears outside it; a form that cannot be saved shows its message in the error colour with the icon; a wrong PIN, a missed dose and an out-of-range result show no error colour; a selected chip and the selected navigation item show their container and their non-colour mark in every palette.
+- R122 · State colours: The Compose theme sets every ColorScheme role from these tables and no colour literal appears outside it; a form that cannot be saved shows its message in the error colour with the icon; nothing on the lock screen (a wrong PIN included), no missed dose and no out-of-range result shows the error colour; a selected chip and the selected navigation item show their container and their non-colour mark in every palette.
 - R96 · A dose confirmed on two devices: After the sync, the dose shows one confirmation and the stock falls once.
 - R97 · A profile removed: A removed and restored profile has the same record count as before.
 - R98 · Time zones and daylight saving: Emivita's daylight-saving scheduler tests pass in the port.

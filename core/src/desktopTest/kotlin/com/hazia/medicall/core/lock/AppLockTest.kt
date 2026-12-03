@@ -20,6 +20,56 @@ class AppLockTest {
     private val MINUTE = 60_000L
 
     @Test
+    fun waitLeftReadsTheRunningWait_SPEC_R119() {
+        assertEquals(0, lock().waitLeft(), "no PIN, no wait")
+        lock().setPin(pin)
+        val l = lock()
+        repeat(4) { l.unlock(pin("1111")) }
+        assertEquals(0, l.waitLeft(), "four wrong PINs: no wait yet")
+        assertEquals(Verdict.Wrong(0), l.unlock(pin("1111")))
+        assertEquals(30 * SECOND, l.waitLeft(), "the 5th wrong PIN starts the first wait")
+        now += 10 * SECOND
+        assertEquals(20 * SECOND, l.waitLeft())
+        val before = saved
+        assertEquals(20 * SECOND, l.waitLeft())
+        assertEquals(before, saved, "reading a running wait saves nothing")
+        now += 60 * SECOND
+        assertEquals(0, l.waitLeft())
+        assertEquals(Verdict.Ok, l.unlock(pin))
+        assertEquals(0, l.waitLeft())
+    }
+
+    @Test
+    fun waitLeftAfterARebootCountsDownAgain_SPEC_R119() {
+        lock().setPin(pin)
+        val l = lock()
+        repeat(5) { l.unlock(pin("1111")) }
+        assertEquals(30 * SECOND, l.waitLeft())
+        // The phone restarts: its elapsed clock begins again, far below the last wrong try.
+        now = 5 * SECOND
+        val rebooted = lock()
+        assertEquals(30 * SECOND, rebooted.waitLeft(), "the wait starts again in full")
+        assertEquals(5 * SECOND, saved.lastWrongAtElapsed, "from the new clock, saved")
+        // And it runs down on the new clock, instead of reading in full until the old uptime is passed.
+        now += 10 * SECOND
+        assertEquals(20 * SECOND, rebooted.waitLeft())
+        now += 20 * SECOND
+        assertEquals(0, rebooted.waitLeft())
+        assertEquals(Verdict.Ok, rebooted.unlock(pin))
+    }
+
+    @Test
+    fun waitLeftEndsTheWaitOnTime_SPEC_R119() {
+        lock().setPin(pin)
+        val l = lock()
+        repeat(5) { l.unlock(pin("1111")) }
+        now += 30 * SECOND
+        assertEquals(0, l.waitLeft())
+        assertEquals(Verdict.Ok, l.unlock(pin))
+        assertEquals(0, l.waitLeft())
+    }
+
+    @Test
     fun aPinIsFourToSixDigits_SPEC_R11() {
         for (bad in listOf("123", "1234567", "12a4", "")) {
             assertFailsWith<IllegalArgumentException>(bad) { lock().setPin(pin(bad)) }
@@ -232,11 +282,16 @@ class AppLockTest {
         assertFailsWith<IllegalStateException> { l.unlockedByFingerprint() }
         assertTrue(l.isLocked)
         assertEquals(Verdict.Ok, l.unlock(pin))
+        assertFalse(l.fingerprintOn)
         l.setFingerprint(true)
+        assertTrue(l.fingerprintOn)
         l.onBackground(); now += 2 * MINUTE; l.onForeground()
         assertTrue(l.isLocked)
         l.unlockedByFingerprint()
         assertFalse(l.isLocked)
+        // A forgotten PIN removed: the fingerprint goes with it.
+        assertEquals(Verdict.Ok, l.removeForgottenPinIf { true })
+        assertFalse(l.fingerprintOn)
         assertFailsWith<IllegalStateException> { lock(LockState.OFF).setFingerprint(true) }
     }
 
