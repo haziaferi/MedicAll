@@ -31,11 +31,39 @@ class AppLockTest {
         now += 10 * SECOND
         assertEquals(20 * SECOND, l.waitLeft())
         val before = saved
-        // It only reads: nothing is saved, and a clock below the last wrong try (a reboot) gives the wait in full.
-        now -= 20 * SECOND
-        assertEquals(30 * SECOND, l.waitLeft())
-        assertEquals(before, saved)
+        assertEquals(20 * SECOND, l.waitLeft())
+        assertEquals(before, saved, "reading a running wait saves nothing")
         now += 60 * SECOND
+        assertEquals(0, l.waitLeft())
+        assertEquals(Verdict.Ok, l.unlock(pin))
+        assertEquals(0, l.waitLeft())
+    }
+
+    @Test
+    fun waitLeftAfterARebootCountsDownAgain_SPEC_R119() {
+        lock().setPin(pin)
+        val l = lock()
+        repeat(5) { l.unlock(pin("1111")) }
+        assertEquals(30 * SECOND, l.waitLeft())
+        // The phone restarts: its elapsed clock begins again, far below the last wrong try.
+        now = 5 * SECOND
+        val rebooted = lock()
+        assertEquals(30 * SECOND, rebooted.waitLeft(), "the wait starts again in full")
+        assertEquals(5 * SECOND, saved.lastWrongAtElapsed, "from the new clock, saved")
+        // And it runs down on the new clock, instead of reading in full until the old uptime is passed.
+        now += 10 * SECOND
+        assertEquals(20 * SECOND, rebooted.waitLeft())
+        now += 20 * SECOND
+        assertEquals(0, rebooted.waitLeft())
+        assertEquals(Verdict.Ok, rebooted.unlock(pin))
+    }
+
+    @Test
+    fun waitLeftEndsTheWaitOnTime_SPEC_R119() {
+        lock().setPin(pin)
+        val l = lock()
+        repeat(5) { l.unlock(pin("1111")) }
+        now += 30 * SECOND
         assertEquals(0, l.waitLeft())
         assertEquals(Verdict.Ok, l.unlock(pin))
         assertEquals(0, l.waitLeft())

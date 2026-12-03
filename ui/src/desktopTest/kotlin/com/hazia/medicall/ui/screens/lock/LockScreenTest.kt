@@ -303,6 +303,27 @@ class LockScreenTest {
     }
 
     @Test
+    fun waitRunningAcrossARebootCountsDown_SPEC_R119() = runComposeUiTest {
+        // Five wrong PINs a day into the phone's uptime; it restarted since, so its elapsed clock is back near zero.
+        val day = 86_400_000L
+        val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 5, lastWrongAtElapsed = day)).apply { clock = 5_000 }
+        val gate = Gate(fake, io)
+        mainClock.autoAdvance = false
+        show(gate)
+        settle()
+        // The wait starts again in full, then runs down on the new clock: no day-long "0:30".
+        onNodeWithText("Try again in 0:30").assertExists()
+        tick(screenMillis = 10_000, lockMillis = 10_000)
+        onNodeWithText("Try again in 0:20").assertExists()
+        tick(screenMillis = 20_000, lockMillis = 20_000)
+        onNodeWithText(LockScreenText.waitOver).assertExists()
+        field().assertIsEnabled()
+        mainClock.autoAdvance = true
+        enterPin(pin)
+        assertEquals(GateState.Ready, gate.state.value)
+    }
+
+    @Test
     fun checkFailureIsNotRedAndShowsTheWaitItStarted_SPEC_R119() = runComposeUiTest {
         // Four wrong PINs; the 5th check throws, which the lock counts as a wrong try (AppLock) and starts the wait.
         val fake = device(FakeDevice.pinnedLock(pin).copy(wrongTries = 4, lastWrongAtElapsed = 0L))

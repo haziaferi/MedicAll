@@ -190,16 +190,11 @@ class AppLock(
 
     /**
      * Milliseconds left of the wait now running, 0 when none, on the lock's own clock: the lock screen shows it and
-     * follows it, so time slept through counts (SPEC:R119). It only reads: a clock now below the last wrong try (a
-     * reboot) reports the wait in full, as the next try would start it again.
+     * follows it, so time slept through counts (SPEC:R119). A clock now below the last wrong try (a reboot) starts the
+     * wait again from now and saves that, as a try would: read-only, the screen would show the full wait until the
+     * phone had been up longer than before the reboot, with no way to try (Forgot PIN waits too).
      */
-    @Synchronized fun waitLeft(): Long {
-        if (!isOn || state.wrongTries < FREE_TRIES) return 0
-        val last = state.lastWrongAtElapsed ?: return 0
-        val now = elapsedMillis()
-        if (now < last) return waitAfter(state.wrongTries)
-        return (last + waitAfter(state.wrongTries) - now).coerceAtLeast(0)
-    }
+    @Synchronized fun waitLeft(): Long = if (isOn) remainingWait() else 0
 
     /** Milliseconds left of the wait the wrong tries so far impose; a clock now below the last wrong try (a reboot) starts it again. */
     private fun remainingWait(): Long {
