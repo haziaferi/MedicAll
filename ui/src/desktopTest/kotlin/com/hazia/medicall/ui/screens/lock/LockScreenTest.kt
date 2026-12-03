@@ -45,6 +45,7 @@ import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.Palette
 import com.hazia.medicall.ui.app.FakeDevice
 import com.hazia.medicall.ui.app.FakeFingerprint
+import com.hazia.medicall.ui.app.FingerprintPort
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.app.Root
@@ -372,6 +373,33 @@ class LockScreenTest {
         assertFalse(fake.lock.fingerprintOn)
         assertFalse(fingerprint.enrolled)
         assertTrue(fake.lock.isLocked)
+        field().assertIsEnabled()
+        enterPin(pin)
+        assertEquals(GateState.Ready, gate.state.value)
+    }
+
+    /** A fingerprint port whose key is gone, and whose key store throws when told to forget it. */
+    private class ThrowingForgetFingerprint : FingerprintPort {
+        var forgets = 0
+        override fun available() = true
+        override fun enroll() = Unit
+        override fun forget() {
+            forgets++
+            throw IllegalStateException("the key store failed (scripted)")
+        }
+        override fun ask(passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit) = lost()
+    }
+
+    @Test
+    fun lostFingerprintSurvivesAFailingKeyStore() = runComposeUiTest {
+        val fake = device(fingerprintOn())
+        val fingerprint = ThrowingForgetFingerprint()
+        val gate = Gate(fake, io).apply { attach(fingerprint) { } }
+        show(gate)
+        deviceAnswers()
+        assertEquals(1, fingerprint.forgets)
+        assertFalse(fake.lock.fingerprintOn)
+        onAllNodesWithText(LockScreenText.fingerprintLost).assertCountEquals(1)
         field().assertIsEnabled()
         enterPin(pin)
         assertEquals(GateState.Ready, gate.state.value)
