@@ -144,7 +144,7 @@ private fun ProfileRow(p: ProfileView, isOpen: Boolean, onTap: () -> Unit, onSet
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    p.name.trim().take(1).uppercase().ifEmpty { "?" },
+                    initialOf(p.name),
                     style = MedicAllTheme.type.label,
                     color = own.onMain,
                     modifier = Modifier.padding(Space.steps(1)),
@@ -163,6 +163,14 @@ private fun ProfileRow(p: ProfileView, isOpen: Boolean, onTap: () -> Unit, onSet
             Icon(painterResource(MedicAllIcons.Phosphor.Gear), ProfileListText.settingsOf(p.name), Modifier.size(Space.icon), tint = c.text)
         }
     }
+}
+
+/** The first character of [name], whole even when it takes two UTF-16 units; "?" for a blank name. */
+internal fun initialOf(name: String): String {
+    val n = name.trim()
+    if (n.isEmpty()) return "?"
+    val len = if (n[0].isHighSurrogate() && n.length > 1) 2 else 1
+    return n.take(len).uppercase()
 }
 
 /** A row that does one thing: an icon and its words in the link colour, a 48 dp target at least. */

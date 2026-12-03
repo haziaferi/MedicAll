@@ -42,7 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.jvm.Synchronized
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 
 object ProfileFieldsText {
@@ -57,10 +57,11 @@ object ProfileFieldsText {
 /**
  * The profile screens' state holder: device calls run on the gate's IO dispatcher, never in a composable, and each
  * change is followed by [Gate.refresh], so the gate moves off a profile hidden or moved to the bin (SPEC:R110). Its
- * scope is not bound to a screen, so a change started just before the screen closes still reaches the device.
+ * state is written on the gate's UI dispatcher ([Gate.ui]), as the screens read it. Its scope is not bound to a screen
+ * nor ended with it, so a change started just before the screen closes, or the lock closes, still reaches the device.
  */
 internal class ProfileActions(private val gate: Gate) {
-    private val scope = CoroutineScope(SupervisorJob() + gate.io)
+    private val scope = CoroutineScope(SupervisorJob() + gate.ui)
 
     /** Whether the last change failed on the device; shown as words, never a crash. */
     var failed by mutableStateOf(false)
@@ -76,9 +77,11 @@ internal class ProfileActions(private val gate: Gate) {
     /** Whether a change is still on its way to the device: the screens' buttons wait, so a double tap adds nothing twice. */
     var busy by mutableStateOf(false)
         private set
+
+    /** Changes tapped and not yet answered; read and written on the UI dispatcher only. */
     private var pending = 0
 
-    /** Runs [change] on the device, then [done] if it succeeded, then refreshes the gate. */
+    /** Runs [change] on the device, then [done] if it succeeded, then refreshes the gate. Called on the UI thread. */
     fun change(done: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
         failed = false
         setPending(+1)
@@ -86,7 +89,7 @@ internal class ProfileActions(private val gate: Gate) {
             try {
                 changing.withLock {
                     try {
-                        gate.device.change()
+                        withContext(gate.io) { gate.device.change() }
                         done()
                     } catch (e: CancellationException) {
                         throw e
@@ -101,7 +104,6 @@ internal class ProfileActions(private val gate: Gate) {
         }
     }
 
-    @Synchronized
     private fun setPending(by: Int) {
         pending += by
         busy = pending > 0
@@ -110,7 +112,7 @@ internal class ProfileActions(private val gate: Gate) {
     fun loadFolders() {
         scope.launch {
             try {
-                folders = gate.device.folders()
+                folders = withContext(gate.io) { gate.device.folders() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -122,6 +124,14 @@ internal class ProfileActions(private val gate: Gate) {
 
 @Composable
 internal fun rememberProfileActions(gate: Gate): ProfileActions = remember(gate) { ProfileActions(gate) }
+
+/** What the name and birth date fields hold, and whether each was refused. */
+internal class FieldsState(name: String = "", birthDate: String = "") {
+    val name = TextFieldState(name)
+    val birthDate = TextFieldState(birthDate)
+    var nameMissing by mutableStateOf(false)
+    var dateRefused by mutableStateOf(false)
+}
 
 /** The first day a birth date may be (SPEC:R14). */
 internal const val EARLIEST_BIRTH_DATE = "1900-01-01"
@@ -165,8 +175,12 @@ internal sealed interface BirthDateEntry {
 
 /** The name and birth date fields a new profile and a profile's detail share, with their refusals in words. */
 @Composable
-internal fun ProfileFields(name: TextFieldState, birthDate: TextFieldState, nameMissing: Boolean, dateRefused: Boolean) {
+internal fun ProfileFields(fields: FieldsState) {
     val c = MedicAllTheme.colours
+    val name = fields.name
+    val birthDate = fields.birthDate
+    val nameMissing = fields.nameMissing
+    val dateRefused = fields.dateRefused
     Column(verticalArrangement = Arrangement.spacedBy(Space.steps(2))) {
         OutlinedTextField(
             state = name,

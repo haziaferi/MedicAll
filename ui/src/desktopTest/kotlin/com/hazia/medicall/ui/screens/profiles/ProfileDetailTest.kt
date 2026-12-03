@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.hazia.medicall.core.look.Palette
+import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.FakeDevice
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.ModuleView
@@ -35,6 +36,9 @@ import kotlin.test.assertNull
 @OptIn(ExperimentalTestApi::class)
 class ProfileDetailTest {
     private val io = StepDispatcher()
+
+    /** The UI thread of the screens' held state (Gate.ui): written only when it runs. */
+    private val ui = StepDispatcher()
     private val a = ProfileRef("folder-a", "profile-a")
 
     private val fake = FakeDevice().apply {
@@ -44,10 +48,10 @@ class ProfileDetailTest {
     }
 
     /** The app on profile A's detail, reached from the profile list. */
-    private fun ComposeUiTest.onDetailOfA(): Gate {
-        val gate = Gate(fake, io)
+    private fun ComposeUiTest.onDetailOfA(device: DevicePort = fake): Gate {
+        val gate = Gate(device, io, ui)
         showRoot(gate)
-        settle(io)
+        settle(io, ui)
         gate.push(Screen.Profiles)
         gate.push(Screen.ProfileDetail(a))
         waitForIdle()
@@ -59,7 +63,7 @@ class ProfileDetailTest {
     private fun ComposeUiTest.birthDate(text: String) {
         onNode(hasSetTextAction() and hasText(ProfileFieldsText.birthDate)).performScrollTo().performTextReplacement(text)
         onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
-        settle(io)
+        settle(io, ui)
     }
 
     @Test
@@ -76,7 +80,7 @@ class ProfileDetailTest {
     fun moduleSwitchAffectsOnlyThatProfile_SPEC_R14() = runComposeUiTest {
         onDetailOfA()
         switch(ProfileDetailText.results).performClick()
-        settle(io)
+        settle(io, ui)
         assertEquals(listOf("setModule profile-a RESULTS false"), fake.changes())
         switch(ProfileDetailText.results).assertIsOff()
         switch(ProfileDetailText.medicines).assertIsOn()
@@ -111,12 +115,12 @@ class ProfileDetailTest {
         onDetailOfA()
         onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
         onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
-        settle(io)
+        settle(io, ui)
         assertEquals(listOf("rename profile-a Profile C"), fake.changes())
 
         onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("  ")
         onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
-        settle(io)
+        settle(io, ui)
         onNodeWithText(ProfileFieldsText.nameMissing).assertExists()
         assertEquals(listOf("rename profile-a Profile C"), fake.changes())
     }
@@ -127,7 +131,7 @@ class ProfileDetailTest {
         // Another device renames the profile while its detail is open here.
         fake.profileList[0] = fake.profileList[0].copy(name = "Profile A renamed")
         gate.refresh()
-        settle(io)
+        settle(io, ui)
         // Here only the birth date changes: the name is not written back.
         birthDate("2014-03-25")
         assertEquals(listOf("setBirthDate profile-a 2014-03-25"), fake.changes())
@@ -135,11 +139,67 @@ class ProfileDetailTest {
     }
 
     @Test
+    fun failedSaveSaysSoAndCanBeTriedAgain_SPEC_R14() = runComposeUiTest {
+        var failing = true
+        val flaky = object : DevicePort by fake {
+            override suspend fun rename(ref: ProfileRef, name: String) {
+                if (failing) error("rename failed (scripted)")
+                fake.rename(ref, name)
+            }
+        }
+        onDetailOfA(flaky)
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
+        onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
+        settle(io, ui)
+        // Words, not a crash, and the edit is still in its field.
+        onNodeWithText(ProfileFieldsText.failed).assertExists()
+        onNode(hasSetTextAction() and hasText("Profile C")).assertExists()
+        assertEquals(emptyList(), fake.changes())
+
+        // Save again: the edit is still unsaved, so it is written.
+        failing = false
+        onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
+        settle(io, ui)
+        onNodeWithText(ProfileFieldsText.failed).assertDoesNotExist()
+        assertEquals(listOf("rename profile-a Profile C"), fake.changes())
+    }
+
+    @Test
+    fun syncedRenameShowsInAFieldNotEdited_SPEC_R14() = runComposeUiTest {
+        val gate = onDetailOfA()
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.birthDate)).performTextReplacement("2014-03-25")
+        // Another device renames the profile and sets a birth date while its detail is open here.
+        fake.profileList[0] = fake.profileList[0].copy(name = "Profile A renamed", birthDate = "2010-01-01")
+        gate.refresh()
+        settle(io, ui)
+        // The name was not touched here: it follows. The birth date was: the edit stays.
+        onNode(hasSetTextAction() and hasText("Profile A renamed")).assertExists()
+        onNode(hasSetTextAction() and hasText("2014-03-25")).assertExists()
+        assertEquals(emptyList(), fake.changes())
+    }
+
+    @Test
+    fun editsOutlastTheLock_SPEC_R11() = runComposeUiTest {
+        fake.lock.setPin(TEST_PIN.toCharArray())
+        val gate = onDetailOfA()
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
+
+        lockWhileAway(fake, gate, io, ui)
+        unlock(fake, gate, io, ui)
+
+        // Still the edit, not the saved name: Save writes it.
+        onNode(hasSetTextAction() and hasText("Profile C")).assertExists()
+        onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
+        settle(io, ui)
+        assertEquals(listOf("rename profile-a Profile C"), fake.changes())
+    }
+
+    @Test
     fun remindersSwitchIsPerDevice_SPEC_R110() = runComposeUiTest {
         onDetailOfA()
         onNodeWithText(ProfileDetailText.thisDeviceOnly).assertExists()
         switch(ProfileDetailText.reminders).performClick()
-        settle(io)
+        settle(io, ui)
         assertEquals(listOf("setRemindersHere profile-a false"), fake.changes())
         switch(ProfileDetailText.reminders).assertIsOff()
         switch(ProfileDetailText.shown).assertIsOn()
@@ -150,7 +210,7 @@ class ProfileDetailTest {
     fun paletteChoiceIsPerDevice_SPEC_R110() = runComposeUiTest {
         onDetailOfA()
         onNodeWithText(ProfileDetailText.paletteName(Palette.MURANO)).performScrollTo().performClick()
-        settle(io)
+        settle(io, ui)
         assertEquals(listOf("setPaletteHere profile-a MURANO"), fake.changes())
     }
 
@@ -158,7 +218,7 @@ class ProfileDetailTest {
     fun hidingTheOpenProfileMovesOn_SPEC_R110() = runComposeUiTest {
         val gate = onDetailOfA()
         switch(ProfileDetailText.shown).performClick()
-        settle(io)
+        settle(io, ui)
         assertEquals(listOf("setShownHere profile-a false"), fake.changes())
         assertEquals(ProfileRef("folder-a", "profile-b"), gate.openProfile.value)
         // A hidden profile stays in the list and its detail, to be shown again.
@@ -181,11 +241,11 @@ class ProfileDetailTest {
 
     @Test
     fun noTextCutAt200Percent_SPEC_R115() = runComposeUiTest {
-        val gate = Gate(fake, io)
+        val gate = Gate(fake, io, ui)
         setLargeFontContent { Root(gate) }
-        settle(io)
+        settle(io, ui)
         gate.push(Screen.ProfileDetail(a))
-        settle(io)
+        settle(io, ui)
         assertNoTextCut()
     }
 }

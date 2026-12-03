@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -22,11 +23,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +91,10 @@ object ProfileDetailText {
 @Composable
 fun ProfileDetail(gate: Gate, ref: ProfileRef) {
     val c = MedicAllTheme.colours
-    val actions = rememberProfileActions(gate)
+    // Kept while the screen is on the stack, not only while drawn: the lock takes it out of composition (SPEC:R11),
+    // and an edit not yet saved is there again after the unlock.
+    val state = gate.held(Screen.ProfileDetail(ref)) { ProfileDetailState(gate) }
+    val actions = state.actions
     val profiles by gate.profiles.collectAsState()
     val profile = profiles.firstOrNull { it.ref == ref }
     Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
@@ -102,40 +104,69 @@ fun ProfileDetail(gate: Gate, ref: ProfileRef) {
             if (profile == null) {
                 Text(ProfileDetailText.gone, style = MedicAllTheme.type.body, color = c.text)
             } else {
-                Details(gate, actions, profile)
+                Details(gate, actions, state.fieldsOf(profile), profile)
             }
         }
     }
 }
 
+/** A profile's detail screen state, kept by [Gate.held] while the screen is on the stack. */
+internal class ProfileDetailState(gate: Gate) {
+    val actions = ProfileActions(gate)
+    private var fields: DetailFields? = null
+
+    /** The fields, filled from [p] the first time the profile is known. */
+    fun fieldsOf(p: ProfileView): DetailFields = fields ?: DetailFields(p).also { fields = it }
+}
+
+/**
+ * The detail's fields, and what they held when filled or last saved: only a field the person changed is written, so a
+ * rename synced from another device meanwhile is not written back over.
+ */
+internal class DetailFields(p: ProfileView) {
+    val fields = FieldsState(p.name, p.birthDate.orEmpty())
+    var savedName = p.name.trim()
+    var savedDate = p.birthDate.orEmpty().trim()
+
+    /** [p] as the device now has it, changed on another device perhaps: a field not edited here shows it. */
+    fun follow(p: ProfileView) {
+        val name = p.name.trim()
+        if (name != savedName && fields.name.text.toString().trim() == savedName) {
+            fields.name.setTextAndPlaceCursorAtEnd(p.name)
+            savedName = name
+        }
+        val date = p.birthDate.orEmpty().trim()
+        if (date != savedDate && fields.birthDate.text.toString().trim() == savedDate) {
+            fields.birthDate.setTextAndPlaceCursorAtEnd(date)
+            savedDate = date
+        }
+    }
+}
+
 @Composable
-private fun Details(gate: Gate, actions: ProfileActions, p: ProfileView) {
+private fun Details(gate: Gate, actions: ProfileActions, d: DetailFields, p: ProfileView) {
     val c = MedicAllTheme.colours
     val ref = p.ref
-    val name = remember(ref) { TextFieldState(p.name) }
-    val birthDate = remember(ref) { TextFieldState(p.birthDate.orEmpty()) }
-    var nameMissing by remember(ref) { mutableStateOf(false) }
-    var dateRefused by remember(ref) { mutableStateOf(false) }
-    // What the fields held when filled or last saved: only a field the person changed is written, so a rename synced
-    // from another device meanwhile is not written back over.
-    var savedName by remember(ref) { mutableStateOf(p.name.trim()) }
-    var savedDate by remember(ref) { mutableStateOf(p.birthDate.orEmpty().trim()) }
+    val fields = d.fields
+    LaunchedEffect(d, p.name, p.birthDate) { d.follow(p) }
 
-    ProfileFields(name, birthDate, nameMissing, dateRefused)
+    ProfileFields(fields)
     FocusRingTarget { m ->
         Button(
             onClick = {
-                val newName = name.text.toString().trim()
-                val dateText = birthDate.text.toString().trim()
-                val nameChanged = newName != savedName
-                val dateChanged = dateText != savedDate
+                val newName = fields.name.text.toString().trim()
+                val dateText = fields.birthDate.text.toString().trim()
+                val nameChanged = newName != d.savedName
+                val dateChanged = dateText != d.savedDate
                 val date = BirthDateEntry.of(dateText)
-                nameMissing = nameChanged && newName.isEmpty()
-                dateRefused = dateChanged && date == BirthDateEntry.Refused
-                if (!nameMissing && !dateRefused && (nameChanged || dateChanged)) {
-                    savedName = newName
-                    savedDate = dateText
-                    actions.change {
+                fields.nameMissing = nameChanged && newName.isEmpty()
+                fields.dateRefused = dateChanged && date == BirthDateEntry.Refused
+                if (!fields.nameMissing && !fields.dateRefused && (nameChanged || dateChanged)) {
+                    // Saved once the device has it: after a failure the edit is still unsaved, and Save tries again.
+                    actions.change(done = {
+                        d.savedName = newName
+                        d.savedDate = dateText
+                    }) {
                         if (nameChanged) rename(ref, newName)
                         if (dateChanged) setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
                     }
@@ -163,7 +194,8 @@ private fun Details(gate: Gate, actions: ProfileActions, p: ProfileView) {
     }
 
     Section(ProfileDetailText.palette)
-    Column {
+    // One group of choices, so a screen reader says "1 of 4".
+    Column(Modifier.selectableGroup()) {
         for (palette in Palette.entries) {
             PaletteRow(palette, selected = palette == p.palette) { actions.change { setPaletteHere(ref, palette) } }
         }

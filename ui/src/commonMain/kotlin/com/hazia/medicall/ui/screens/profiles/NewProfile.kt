@@ -8,16 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.hazia.medicall.ui.app.Band
 import com.hazia.medicall.ui.app.Gate
@@ -41,12 +36,13 @@ object NewProfileText {
 @Composable
 fun NewProfile(gate: Gate, folderId: String) {
     val c = MedicAllTheme.colours
-    val actions = rememberProfileActions(gate)
-    LaunchedEffect(folderId) { actions.loadFolders() }
-    val name = remember(folderId) { TextFieldState() }
-    val birthDate = remember(folderId) { TextFieldState() }
-    var nameMissing by remember(folderId) { mutableStateOf(false) }
-    var dateRefused by remember(folderId) { mutableStateOf(false) }
+    val here = Screen.NewProfile(folderId)
+    // Kept while the screen is on the stack, not only while drawn: the lock takes it out of composition (SPEC:R11),
+    // and what was typed, or an Add still on its way, is there again after the unlock.
+    val state = gate.held(here) { NewProfileState(gate) }
+    val actions = state.actions
+    val fields = state.fields
+    LaunchedEffect(state) { actions.loadFolders() }
     val folder = actions.folders.firstOrNull { it.id == folderId }
 
     Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
@@ -56,17 +52,16 @@ fun NewProfile(gate: Gate, folderId: String) {
                 Text(NewProfileText.inFolder(folder.label), style = MedicAllTheme.type.body, color = c.mutedText)
             }
             if (actions.failed) Refusal(ProfileFieldsText.failed)
-            ProfileFields(name, birthDate, nameMissing, dateRefused)
+            ProfileFields(fields)
             Text(NewProfileText.modulesOn, style = MedicAllTheme.type.body, color = c.mutedText)
             FocusRingTarget { m ->
                 Button(
                     onClick = {
-                        val newName = name.text.toString().trim()
-                        val date = BirthDateEntry.of(birthDate.text.toString())
-                        nameMissing = newName.isEmpty()
-                        dateRefused = date == BirthDateEntry.Refused
-                        if (!nameMissing && !dateRefused) {
-                            val here = Screen.NewProfile(folderId)
+                        val newName = fields.name.text.toString().trim()
+                        val date = BirthDateEntry.of(fields.birthDate.text.toString())
+                        fields.nameMissing = newName.isEmpty()
+                        fields.dateRefused = date == BirthDateEntry.Refused
+                        if (!fields.nameMissing && !fields.dateRefused) {
                             actions.change(done = { if (gate.stack.lastOrNull() == here) gate.back() }) {
                                 addProfile(folderId, newName, (date as? BirthDateEntry.Date)?.iso)
                             }
@@ -80,4 +75,10 @@ fun NewProfile(gate: Gate, folderId: String) {
             }
         }
     }
+}
+
+/** The new profile screen's state, kept by [Gate.held] while the screen is on the stack. */
+internal class NewProfileState(gate: Gate) {
+    val actions = ProfileActions(gate)
+    val fields = FieldsState()
 }
