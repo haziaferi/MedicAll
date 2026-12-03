@@ -452,6 +452,9 @@ From Task 7's design check (2026-12-03): 64 renders in Albarello light and dark,
 - R117: at 200% font, 24 dp icons beside text drawn twice as large look small (the lines in Sync folders and App lock). Decide whether icons scale with text.
 - R115: at 200% font on 320 dp, the profile row's text column is narrow, so "Profile A" wraps word by word. The avatar, the open mark and the gear take about 150 dp. Consider stacking the row at large text.
 - R119 (kept, owner answer 1): the Done key is the lock screen's only submit, so switch users have no visible button.
+- R119 (copy): when a check fails on the last try, the lock screen says "Couldn't check that. Try again." right above "Try again in 0:30", so it tells the person to try again while a wait runs. Say only what happened while the wait shows.
+
+Also rendered, at the review's request: 10 states with words in them, in the same four looks. They are the lock screen after a wrong PIN, during a wait, at Forgot PIN and after "Couldn't check that"; the gate asking for a folder's passphrase; Sync folders with a folder out of reach and with a failed backup; Profile detail refusing a birth date and failing to save; and Profiles unable to read the folders. Nothing in them is cut, every control has a label, and every colour clears its floor: error on the card and the ground 8.98 to 10.21:1, the wait ring 3.00:1 (light) and 8.89:1 (dark). Disabled labels are 3.54 to 4.09:1 and exempt from WCAG.
 
 Fixed in Task 7, as blocking use:
 - R122: on the open profile's row, the birth date and "Not shown on this device" were muted text on the secondary container, at 6.55:1 light and 4.80:1 dark against R122's 7:1. They now take the text colour: 11.99:1 and 7.50:1.

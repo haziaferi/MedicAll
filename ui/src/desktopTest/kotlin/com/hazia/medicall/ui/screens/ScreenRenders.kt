@@ -102,7 +102,9 @@ class ScreenRenders {
 
     @Test
     fun everyScreenRenders_SPEC_R115() {
-        val out = File(ROOT, "ui/build/renders").apply { deleteRecursively(); mkdirs() }
+        val out = File(ROOT, "ui/build/renders").apply { mkdirs() }
+        // Its own files only (they start with a digit); StateRenders writes the s*.png beside them.
+        out.listFiles { f -> f.name.first().isDigit() }?.forEach { it.delete() }
         var written = 0
         for (case in cases) {
             for (dark in listOf(false, true)) {
@@ -147,25 +149,25 @@ class ScreenRenders {
         }
     }
 
-    /** [image] cut 48 px below its last row that differs from the ground (its bottom-right pixel). */
-    private fun trimmed(image: Image): Image {
-        val bitmap = Bitmap.makeFromImage(image)
-        val ground = bitmap.getColor(image.width - 1, image.height - 1)
-        var last = 0
-        for (y in image.height - 1 downTo 0) {
-            if ((0 until image.width step 4).any { x -> bitmap.getColor(x, y) != ground }) {
-                last = y
-                break
-            }
-        }
-        val height = minOf(image.height, last + 48)
-        val surface = Surface.makeRasterN32Premul(image.width, height)
-        surface.canvas.drawImage(image, 0f, 0f)
-        return surface.makeImageSnapshot()
-    }
-
     private companion object {
         const val PASSPHRASE = "correct horse battery"
         const val FOLDER_B = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFolder%20B"
     }
+}
+
+/** [image] cut 48 px below its last row that differs from the ground (its bottom-right pixel). */
+internal fun trimmed(image: Image): Image {
+    val bitmap = Bitmap.makeFromImage(image)
+    val ground = bitmap.getColor(image.width - 1, image.height - 1)
+    var last = 0
+    for (y in image.height - 1 downTo 0) {
+        if ((0 until image.width step 4).any { x -> bitmap.getColor(x, y) != ground }) {
+            last = y
+            break
+        }
+    }
+    val height = minOf(image.height, last + 48)
+    val surface = Surface.makeRasterN32Premul(image.width, height)
+    surface.canvas.drawImage(image, 0f, 0f)
+    return surface.makeImageSnapshot()
 }
