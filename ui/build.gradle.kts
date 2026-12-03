@@ -1,5 +1,7 @@
 // :ui -- MedicAll's Compose theme (SPEC:R93, R114 to R122) and, from phase 2b, its screens. Shared by Android and
 // the desktop (SPEC:R03, R04). The theme's tests run on the desktop JVM with the other shared modules' (SPEC:R99).
+import java.time.Duration
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -57,4 +59,11 @@ compose.resources {
 tasks.withType<Test>().configureEach {
     systemProperty("medicall.root", rootDir.absolutePath)
     inputs.file(rootProject.file("SPEC.md"))
+    // A test that hangs fails the task well inside CI's 30 minutes, so the run keeps its log and test report (a
+    // cancelled job keeps neither); a failure prints its message and stack in the log.
+    timeout.set(Duration.ofMinutes(15))
+    testLogging {
+        events("failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
 }

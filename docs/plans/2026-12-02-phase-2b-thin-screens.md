@@ -401,10 +401,10 @@ Behaviour:
 
 **Depends on:** Tasks 3–6
 
-- [ ] Run `./gradlew :ui:desktopTest --tests '*ScreenRenders*'`. Expected: about 40 PNGs in `ui/build/renders/`.
-- [ ] Run the `creative-design-suite:design-auditor` agent on `ui/` and the renders. Run `creative-design-suite:design-critique-plus` on the renders.
-- [ ] Fix now only the findings that block function or accessibility: cut text, a target under 48 dp, a missing label, contrast under the SPEC's floors. Everything else goes to the refinement list with its rule id.
-- [ ] Gate green. Commit: "Phase 2b design check: renders and fixes that block use".
+- [x] Run `./gradlew :ui:desktopTest --tests '*ScreenRenders*'`. Expected: about 40 PNGs in `ui/build/renders/`. (64: 16 screen states × light/dark × two sizes.)
+- [x] Run the `creative-design-suite:design-auditor` agent on `ui/` and the renders. Run `creative-design-suite:design-critique-plus` on the renders.
+- [x] Fix now only the findings that block function or accessibility: cut text, a target under 48 dp, a missing label, contrast under the SPEC's floors. Everything else goes to the refinement list with its rule id.
+- [x] Gate green. Commit: "Phase 2b design check: renders and fixes that block use".
 
 ### Task 8: The phase 2 walk (2a and 2b together)
 
@@ -441,6 +441,24 @@ Filled in by Tasks 3–7. These are the provisional choices to revisit before ve
 - the passphrase-change flow and its fresh backups (R109);
 - leaving a folder, releasing its URI permission;
 - `androidx.biometric` in place of the platform prompt.
+
+From Task 7's design check (2026-12-03): 64 renders in Albarello light and dark, at 360 dp and at 320 dp with 200% font, reviewed by the design auditor and then by a critique pass on the renders. None of these blocks use; each waits for the refinement pass:
+- R116: the primary action has two forms. It is full width at 48 dp in first run, the lock screen and Sync folders, but content width at Material's 40 dp in New profile, Profile detail (Save, Move to bin) and Failed. Pick one.
+- R116: secondary buttons are drawn as tall and as wide as the primary they serve: "Join one you already use", "Not now", "Choose backup folder" and "Back up now". It goes with the hit-area ladder above.
+- R116: Sync folders' full-width buttons left-align their label; first run centres it.
+- R122: the disabled fill is tuned against the card, but on the ground it is 1.01:1 (#FEF4DE on #F5F4F0), so a disabled "Continue" or "Set a PIN" reads as a cream highlight, not as disabled. Disabled controls are exempt from WCAG.
+- R114: muted text on the ground in Albarello light is 7.06:1, with 0.06 of headroom. Any tint change breaks it.
+- R116: at 200% font the avatar pill on a profile row stretches into an oval, because `defaultMinSize(40)` grows with its label. Use a fixed size that scales with the font.
+- R117: at 200% font, 24 dp icons beside text drawn twice as large look small (the lines in Sync folders and App lock). Decide whether icons scale with text.
+- R115: at 200% font on 320 dp, the profile row's text column is narrow, so "Profile A" wraps word by word. The avatar, the open mark and the gear take about 150 dp. Consider stacking the row at large text.
+- R119 (kept, owner answer 1): the Done key is the lock screen's only submit, so switch users have no visible button.
+- R119 (copy): when a check fails on the last try, the lock screen says "Couldn't check that. Try again." right above "Try again in 0:30", so it tells the person to try again while a wait runs. Say only what happened while the wait shows.
+
+Also rendered, at the review's request: 10 states with words in them, in the same four looks. They are the lock screen after a wrong PIN, during a wait, at Forgot PIN and after "Couldn't check that"; the gate asking for a folder's passphrase; Sync folders with a folder out of reach and with a failed backup; Profile detail refusing a birth date and failing to save; and Profiles unable to read the folders. Nothing in them is cut, every control has a label, and every colour clears its floor: error on the card and the ground 8.98 to 10.21:1, the wait ring 3.00:1 (light) and 8.89:1 (dark). Disabled labels are 3.54 to 4.09:1 and exempt from WCAG.
+
+Fixed in Task 7, as blocking use:
+- R122: on the open profile's row, the birth date and "Not shown on this device" were muted text on the secondary container, at 6.55:1 light and 4.80:1 dark against R122's 7:1. They now take the text colour: 11.99:1 and 7.50:1.
+- R115: at 200% font on 320 dp, "Born 1990-04-25" broke inside the year ("Born 19" / "90-04-25"). It now breaks only after a hyphen. Test: `ProfileRowTextTest.birthDateBreaksOnlyAtAHyphen_SPEC_R115`.
 
 ## Progress
 
