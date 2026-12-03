@@ -126,9 +126,9 @@ Nothing: the Gate is green on `main` at `ddae82d`.
 - 4 follows R122's own wording ("what the person entered"); R119's exemption covers only unlocking.
 - 5 adds controls to the band without removing anything R116 requires.
 
-These remain provisional, as the whole layout pass is.
+The owner accepted these five defaults (2026-12-02). They remain provisional, as the whole layout pass is.
 
-1. **Unlock button on the lock screen?** Planned as the keyboard's Done key only, as R119 lists no button (provisional, Task 4). A visible "Unlock" button helps switch-access users and needs an R119 ruling.
+1. **Unlock button on the lock screen?** Planned as the keyboard's Done key only, as R119 lists no button (provisional, Task 4). A visible "Unlock" button helps switch-access users and needs an R119 ruling. **Answered (owner, 2026-12-02):** the Done key only, no visible button.
 2. **What is "Sync now" called?** Planned as "Check folder now" (provisional, Task 6). The app only reads the folder; Syncthing does the moving.
 3. **Switching profiles from the band?** Planned through Settings → Profiles (provisional, Task 5). With a ruling on R116, tapping the profile name in the band could open a sheet of the shown profiles (2 taps).
 4. **First-run mismatch colour:** planned as the error colour with an icon and words (provisional, Task 3), as R122 reads "what the person entered". The alternative is the text colour, as on the lock screen.
