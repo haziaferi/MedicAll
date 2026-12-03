@@ -81,8 +81,19 @@ object BiometricGate {
                     if (works) passed() else notPassed("The fingerprint key did not open.")
                 }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = notPassed(errString.toString())
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) =
+                    onError(errorCode, errString.toString(), notPassed)
             })
+    }
+
+    /**
+     * A prompt that ends with an error: its words go to [notPassed], unless the prompt was only closed. The app closes
+     * it when it stops or asks again (CANCELED), the person by going back or tapping outside (USER_CANCELED): neither
+     * is a failed fingerprint, and the lock screen, its PIN field still there, says nothing.
+     */
+    internal fun onError(errorCode: Int, words: String, notPassed: (String) -> Unit) {
+        if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED || errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) return
+        notPassed(words)
     }
 
     /** A cipher over the existing key for the prompt to unlock, or null after [notPassed] (and [lost] when the key is gone). */

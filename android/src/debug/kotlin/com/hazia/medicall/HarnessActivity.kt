@@ -102,7 +102,15 @@ class HarnessActivity : Activity() {
         super.onStart()
         val lock = phone?.device?.lock ?: return
         lock.onForeground()
+        // The app's gate reads the same lock: it hears of a lock closed here, so MainActivity reached through Recents
+        // never shows a profile behind it (SPEC:R11).
+        refreshGate()
         if (lock.isLocked) showLock()
+    }
+
+    /** Tells the app's gate (when built) that the shared lock or folders changed. Any thread. */
+    private fun refreshGate() {
+        runOnUiThread { (application as MedicAllApp).gate?.refresh() }
     }
 
     override fun onStop() {
@@ -244,6 +252,7 @@ class HarnessActivity : Activity() {
             runOnUiThread { setContentView(mainView) }
             ui { lastMessage = okText }
             refresh()
+            refreshGate()
         } else runOnUiThread {
             lockStatus.text = when (v) {
                 is Verdict.Wrong -> "Wrong. ${v.triesLeft} tries before a wait."
@@ -267,6 +276,9 @@ class HarnessActivity : Activity() {
                 if (typed.size < MIN_PASSPHRASE) return message("The passphrase needs at least $MIN_PASSPHRASE characters.")
                 work {
                     val p = need()
+                    // The phone's first folder, joined here rather than in the app's first run: that first run is still
+                    // owed its profile and lock steps, so it resumes in MainActivity as after its own join (SPEC:R110).
+                    if (p.device.folders().isEmpty()) p.device.setFirstRunPending(true)
                     val opened = runBlocking { p.device.join("Folder $label", uri.toString(), typed, create = true) }
                     typed.fill(' ')
                     when (opened) {
@@ -320,6 +332,7 @@ class HarnessActivity : Activity() {
             val outcome = runCatching(action)
             outcome.getOrElse { "Failed: ${it.message ?: it}" }?.let { said -> ui { lastMessage = said } }
             refresh()
+            refreshGate()
         }
     }
 

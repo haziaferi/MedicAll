@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,8 @@ import com.hazia.medicall.ui.app.FingerprintPort
 import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.Root
+import com.hazia.medicall.ui.screens.settings.LocalTimeNow
+import com.hazia.medicall.ui.screens.settings.LocalVersionName
 import com.hazia.medicall.ui.theme.FocusRingTarget
 import com.hazia.medicall.ui.theme.MedicAllComponents
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -54,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
+import java.util.Date
 
 /**
  * The app's one screen host: [Root] over the process's gate, once [MedicAllApp.boot] has built the device; a blank
@@ -111,13 +116,19 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             app.boot.collect { b -> if (b is Boot.Built) bind(b.gate) }
         }
+        // What the screens leave to the app: its version for About, and the time of day in the phone's own format for
+        // Sync folders' "Read 10:42".
+        val versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+        val timeNow = { DateFormat.getTimeFormat(this).format(Date()) }
         setContent {
             val boot by app.boot.collectAsState()
             MedicAllTheme(look.palette, isDark(look.lightDark)) {
-                when (val b = boot) {
-                    Boot.Building -> Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
-                    Boot.Broken -> Broken(onTryAgain = app::build)
-                    is Boot.Built -> Root(b.gate)
+                CompositionLocalProvider(LocalVersionName provides versionName, LocalTimeNow provides timeNow) {
+                    when (val b = boot) {
+                        Boot.Building -> Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
+                        Boot.Broken -> Broken(onTryAgain = app::build)
+                        is Boot.Built -> Root(b.gate)
+                    }
                 }
             }
         }

@@ -9,6 +9,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.hazia.medicall.ui.app.FailedText
 import com.hazia.medicall.ui.app.GateState
+import com.hazia.medicall.ui.app.Screen
+import com.hazia.medicall.ui.screens.settings.AboutText
+import com.hazia.medicall.ui.screens.settings.SyncFoldersText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -268,6 +271,41 @@ class MainActivityTest {
         }
         assertEquals(emptyList<String>(), included)
         for (s in listOf("cloud-backup", "device-transfer")) assertEquals(s, ALL_DOMAINS, excluded[s])
+    }
+
+    @Test
+    fun aboutShowsTheAppsVersion() {
+        val version = requireNotNull(app.packageManager.getPackageInfo(app.packageName, 0).versionName)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { app.builtGate.push(Screen.About) }
+            shadowOf(Looper.getMainLooper()).idle()
+            scenario.onActivity { assertTrue(screenTexts(it).toString(), AboutText.version(version) in screenTexts(it)) }
+        }
+    }
+
+    @Test
+    fun aFolderCheckSaysTheTimeOfDay() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            scenario.onActivity { app.builtGate.push(Screen.SyncFolders) }
+            // The folder's card is drawn once the screen has read the folders, on the gate's background thread.
+            awaitMain({ "no folder card yet" }) {
+                var drawn = false
+                scenario.onActivity { a -> drawn = SyncFoldersText.checkNow in screenTexts(a) }
+                drawn
+            }
+            scenario.onActivity { clickText(it, SyncFoldersText.checkNow) }
+            awaitMain({ "no read line yet" }) {
+                var read = false
+                scenario.onActivity { a -> read = screenTexts(a).any { t -> t.startsWith("Read ") } }
+                read
+            }
+            scenario.onActivity {
+                val line = screenTexts(it).first { t -> t.startsWith("Read ") }
+                assertFalse("the clock is provided: $line", line.startsWith("Read just now"))
+            }
+        }
     }
 
     private fun MainActivity.lightStatusBar() =
