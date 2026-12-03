@@ -254,6 +254,35 @@ class ProfilesTest {
     }
 
     @Test
+    fun newProfileBandLeadsWithTheOpenProfile_SPEC_R116() = runComposeUiTest {
+        val gate = Gate(twoProfiles(), io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        gate.push(Screen.Profiles)
+        gate.push(Screen.NewProfile("folder-a"))
+        waitForIdle()
+        onNodeWithText("Profile A").assertExists()
+    }
+
+    @Test
+    fun twoTapsInOneFrameAddOnce_SPEC_R14() {
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            addShownProfile("folder-a", "profile-a", "Profile A")
+        }
+        val gate = Gate(fake, io, ui)
+        val actions = ProfileActions(gate)
+        // Both taps arrive before the screen draws again, so the button is still enabled for the second.
+        actions.changeOnce { addProfile("folder-a", "Profile B", null) }
+        actions.changeOnce { addProfile("folder-a", "Profile B", null) }
+        repeat(6) {
+            io.run()
+            ui.run()
+        }
+        assertEquals(listOf("addProfile folder-a Profile B null"), fake.changes())
+    }
+
+    @Test
     fun initialIsAWholeCharacter() {
         assertEquals("P", initialOf("  profile a"))
         assertEquals("?", initialOf("   "))

@@ -47,6 +47,7 @@ import com.hazia.medicall.ui.theme.PillShape
 import com.hazia.medicall.ui.theme.Space
 import com.hazia.medicall.ui.theme.coloursOf
 import com.hazia.medicall.ui.theme.focusRing
+import kotlin.concurrent.Volatile
 import org.jetbrains.compose.resources.painterResource
 
 object ProfileDetailText {
@@ -84,8 +85,8 @@ object ProfileDetailText {
 /**
  * Profile [ref]: its name and birth date (SPEC:R14), its modules, each on or off for this profile alone (SPEC:R14),
  * this device's "shown" and "reminders" switches (SPEC:R110), its palette here (SPEC:R114), and last "Move to bin",
- * which asks for no typing: the bin keeps it (SPEC:R19). In the device palette; the band has its title only, as this
- * screen belongs to the profile list (SPEC:R116). Every change refreshes the gate, which moves off a profile hidden or
+ * which asks for no typing: the bin keeps it (SPEC:R19). In the device palette; with two or more profiles shown the band
+ * leads with the open profile's name, which may not be [ref]'s (SPEC:R116). Every change refreshes the gate, which moves off a profile hidden or
  * moved to the bin (SPEC:R110).
  */
 @Composable
@@ -98,7 +99,7 @@ fun ProfileDetail(gate: Gate, ref: ProfileRef) {
     val profiles by gate.profiles.collectAsState()
     val profile = profiles.firstOrNull { it.ref == ref }
     Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
-        Band(ProfileDetailText.title, profileName = null, onBack = { gate.back() }, onSettings = null)
+        Band(ProfileDetailText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
         Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
             if (actions.failed) Refusal(ProfileFieldsText.failed)
             if (profile == null) {
@@ -125,7 +126,12 @@ internal class ProfileDetailState(gate: Gate) {
  */
 internal class DetailFields(p: ProfileView) {
     val fields = FieldsState(p.name, p.birthDate.orEmpty())
+
+    // Written by a Save on the gate's IO once the device has the change, read on the UI thread.
+    @Volatile
     var savedName = p.name.trim()
+
+    @Volatile
     var savedDate = p.birthDate.orEmpty().trim()
 
     /** [p] as the device now has it, changed on another device perhaps: a field not edited here shows it. */
@@ -162,13 +168,17 @@ private fun Details(gate: Gate, actions: ProfileActions, d: DetailFields, p: Pro
                 fields.nameMissing = nameChanged && newName.isEmpty()
                 fields.dateRefused = dateChanged && date == BirthDateEntry.Refused
                 if (!fields.nameMissing && !fields.dateRefused && (nameChanged || dateChanged)) {
-                    // Saved once the device has it: after a failure the edit is still unsaved, and Save tries again.
-                    actions.change(done = {
-                        d.savedName = newName
-                        d.savedDate = dateText
-                    }) {
-                        if (nameChanged) rename(ref, newName)
-                        if (dateChanged) setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
+                    // Each field is saved once the device has it, on its own: after a failure what failed is still
+                    // unsaved and Save tries it again, while what went through is known as what the device has.
+                    actions.changeOnce {
+                        if (nameChanged) {
+                            rename(ref, newName)
+                            d.savedName = newName
+                        }
+                        if (dateChanged) {
+                            setBirthDate(ref, (date as? BirthDateEntry.Date)?.iso)
+                            d.savedDate = dateText
+                        }
                     }
                 }
             },
@@ -207,7 +217,7 @@ private fun Details(gate: Gate, actions: ProfileActions, d: DetailFields, p: Pro
                 onClick = {
                     val here = Screen.ProfileDetail(ref)
                     // Back to the list once it is in the bin, unless the person has already moved on.
-                    actions.change(done = { if (gate.stack.lastOrNull() == here) gate.back() }) { moveToBin(ref) }
+                    actions.changeOnce(done = { if (gate.stack.lastOrNull() == here) gate.back() }) { moveToBin(ref) }
                 },
                 enabled = !actions.busy,
                 modifier = m,

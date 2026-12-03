@@ -46,7 +46,7 @@ fun NewProfile(gate: Gate, folderId: String) {
     val folder = actions.folders.firstOrNull { it.id == folderId }
 
     Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
-        Band(NewProfileText.title, profileName = null, onBack = { gate.back() }, onSettings = null)
+        Band(NewProfileText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
         Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
             if (folder != null && actions.folders.count { it.open } > 1) {
                 Text(NewProfileText.inFolder(folder.label), style = MedicAllTheme.type.body, color = c.mutedText)
@@ -62,7 +62,7 @@ fun NewProfile(gate: Gate, folderId: String) {
                         fields.nameMissing = newName.isEmpty()
                         fields.dateRefused = date == BirthDateEntry.Refused
                         if (!fields.nameMissing && !fields.dateRefused) {
-                            actions.change(done = { if (gate.stack.lastOrNull() == here) gate.back() }) {
+                            actions.changeOnce(done = { if (gate.stack.lastOrNull() == here) gate.back() }) {
                                 addProfile(folderId, newName, (date as? BirthDateEntry.Date)?.iso)
                             }
                         }

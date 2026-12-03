@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,15 @@ internal class ProfileActions(private val gate: Gate) {
         }
     }
 
+    /**
+     * As [change], but nothing while another change is on its way: for Add, Save and Move to bin, so two taps in one
+     * frame, before the button is drawn disabled, still write once. [busy] is set at once by the first.
+     */
+    fun changeOnce(done: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
+        if (busy) return
+        change(done, change)
+    }
+
     private fun setPending(by: Int) {
         pending += by
         busy = pending > 0
@@ -124,6 +134,19 @@ internal class ProfileActions(private val gate: Gate) {
 
 @Composable
 internal fun rememberProfileActions(gate: Gate): ProfileActions = remember(gate) { ProfileActions(gate) }
+
+/**
+ * The open profile's name for the band once two or more profiles are shown, else null (SPEC:R116). Profile detail and
+ * new profile lead with it as Home does: only the profile list itself and device settings show the title alone (owner,
+ * 2026-12-03).
+ */
+@Composable
+internal fun bandProfileName(gate: Gate): String? {
+    val withName by gate.bandShowsProfileName.collectAsState()
+    val open by gate.openProfile.collectAsState()
+    val profiles by gate.profiles.collectAsState()
+    return if (withName) profiles.firstOrNull { it.ref == open }?.name else null
+}
 
 /** What the name and birth date fields hold, and whether each was refused. */
 internal class FieldsState(name: String = "", birthDate: String = "") {

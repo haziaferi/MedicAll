@@ -165,6 +165,51 @@ class ProfileDetailTest {
     }
 
     @Test
+    fun bandLeadsWithTheOpenProfile_SPEC_R116() = runComposeUiTest {
+        // Two shown profiles, A open: the detail of B leads with A's name, the open one (owner, 2026-12-03).
+        val gate = Gate(fake, io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        gate.push(Screen.Profiles)
+        gate.push(Screen.ProfileDetail(ProfileRef("folder-a", "profile-b")))
+        waitForIdle()
+        onNode(hasText("Profile A") and !hasSetTextAction()).assertExists()
+
+        // One shown profile: the band has its title only.
+        switch(ProfileDetailText.shown).performClick()
+        settle(io, ui)
+        onNode(hasText("Profile A") and !hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun halfSavedEditKeepsWhatTheDeviceHas_SPEC_R14() = runComposeUiTest {
+        var dateFails = true
+        val flaky = object : DevicePort by fake {
+            override suspend fun setBirthDate(ref: ProfileRef, date: String?) {
+                if (dateFails) error("setBirthDate failed (scripted)")
+                fake.setBirthDate(ref, date)
+            }
+        }
+        onDetailOfA(flaky)
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
+        birthDate("2014-03-25")
+        // The rename reached the device; the birth date did not.
+        onNodeWithText(ProfileFieldsText.failed).assertExists()
+        assertEquals(listOf("rename profile-a Profile C"), fake.changes())
+
+        // The name typed back to what it was is a change from what the device has now: it is written.
+        dateFails = false
+        onNode(hasSetTextAction() and hasText("Profile C")).performTextReplacement("Profile A")
+        onNodeWithText(ProfileDetailText.save).performScrollTo().performClick()
+        settle(io, ui)
+        assertEquals(
+            listOf("rename profile-a Profile C", "rename profile-a Profile A", "setBirthDate profile-a 2014-03-25"),
+            fake.changes(),
+        )
+        assertEquals("Profile A", fake.profileList.single { it.ref == a }.name)
+    }
+
+    @Test
     fun syncedRenameShowsInAFieldNotEdited_SPEC_R14() = runComposeUiTest {
         val gate = onDetailOfA()
         onNode(hasSetTextAction() and hasText(ProfileFieldsText.birthDate)).performTextReplacement("2014-03-25")
