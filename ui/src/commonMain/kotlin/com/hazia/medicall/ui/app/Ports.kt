@@ -95,9 +95,18 @@ interface FingerprintPort {
     fun ask(passed: () -> Unit, notPassed: (String) -> Unit, lost: () -> Unit)
 }
 
-/** The system's folder picker, bound to the activity on screen: [pick] gives the folder chosen, or null. */
+/**
+ * The system's folder picker, bound to the activity on screen: [pick] gives the folder chosen, or null. `done` may run
+ * after the screen that asked left composition: a folder picked while the lock closed is answered once it opens again
+ * (SPEC:R11). So `done` belongs to a holder that outlives composition ([Gate.held], or one per gate as first run's).
+ */
 fun interface FolderPicker {
     fun pick(done: (uri: String?) -> Unit)
+}
+
+/** A state holder kept by [Gate.held]: told when its screen has left the stack, so it can stop its work. */
+internal interface Held {
+    fun ended()
 }
 
 /** A joined sync folder as the screens show it. */

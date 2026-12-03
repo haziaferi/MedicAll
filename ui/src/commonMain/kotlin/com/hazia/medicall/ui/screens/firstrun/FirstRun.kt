@@ -55,6 +55,7 @@ import com.hazia.medicall.core.crypto.MIN_PASSPHRASE
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.GateState
+import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.theme.FocusRingTarget
 import com.hazia.medicall.ui.theme.MedicAllComponents
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -150,8 +151,14 @@ object FirstRunTags {
 @Composable
 fun FirstRun(gate: Gate) {
     val state = remember(gate) { firstRunOf(gate) }
-    // Gone from the screen while the gate has moved past first run (not a rotation, where it still needs a folder).
-    DisposableEffect(state) { onDispose { if (gate.state.value != GateState.NeedsFolder) state.left() } }
+    // Gone from the screen while the gate has moved past first run: not a rotation, where it still needs a folder, and
+    // not the lock, after which first run goes on (a folder picked meanwhile is answered to this holder: SPEC:R11).
+    DisposableEffect(state) {
+        onDispose {
+            val s = gate.state.value
+            if (s != GateState.NeedsFolder && s != GateState.Locked) state.left()
+        }
+    }
     // Until the device says whether first run resumes, the ground alone: no step to tap and then be overtaken.
     if (state.resuming) return Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
     when (state.step) {
@@ -173,8 +180,11 @@ fun FirstRun(gate: Gate) {
  */
 @Composable
 fun PassphraseStep(gate: Gate, folder: FolderView?, onDone: () -> Unit = {}) {
-    val state = remember(gate, folder) { PassphraseState(gate, folder) }
-    LaunchedEffect(state, gate.picker) { state.pickerChanged() }
+    // Joining another folder (on the stack as Screen.JoinFolder) picks one: its holder is kept while the screen is on
+    // the stack, so a folder picked while the lock closed is answered to it after the unlock (SPEC:R11, SPEC:R16).
+    val state = if (folder == null) gate.held(Screen.JoinFolder) { PassphraseState(gate, null) }
+    else remember(gate, folder) { PassphraseState(gate, folder) }
+    LaunchedEffect(state, gate.picker) { state.pickerIs(gate.picker) }
     val gateState by gate.state.collectAsState()
     // Asked by the gate (not from Sync folders, which has its own way out): "Not now" is offered.
     val asked = folder != null && (gateState as? GateState.NeedsPassphrase)?.folder?.id == folder.id
@@ -219,7 +229,7 @@ private fun PurposeStep(state: FirstRunState) {
 
 @Composable
 private fun FolderStep(gate: Gate, state: FirstRunState) {
-    LaunchedEffect(state, gate.picker) { state.pickerChanged() }
+    LaunchedEffect(state, gate.picker) { state.pickerIs(gate.picker) }
     // The picker comes with the activity: while detached, or while it is open, the buttons wait for it.
     val canPick = gate.picker != null && !state.picking && !state.busy
     StepScreen(FirstRunText.folderTitle, FirstRunStep.FOLDER) {

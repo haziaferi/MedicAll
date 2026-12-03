@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.hazia.medicall.core.crypto.MIN_PASSPHRASE
 import com.hazia.medicall.core.crypto.Unlock
+import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.Opening
@@ -163,11 +164,16 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         }
     }
 
+    private var lastPicker: FolderPicker? = null
+
     /**
-     * The picker changed (the activity was made again): one left open with the old activity may never answer, so Create
-     * and Join no longer wait for it.
+     * The picker on screen is [picker]. A new one (the activity was made again): one left open with the old activity
+     * may never answer, so Create and Join no longer wait for it. The same one drawn again (after the lock) is no change:
+     * its answer is still on its way.
      */
-    fun pickerChanged() {
+    fun pickerIs(picker: FolderPicker?) {
+        if (picker === lastPicker) return
+        lastPicker = picker
         picking = false
     }
 
@@ -342,8 +348,12 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
         }
     }
 
-    /** See [FirstRunState.pickerChanged]. */
-    fun pickerChanged() {
+    private var lastPicker: FolderPicker? = null
+
+    /** See [FirstRunState.pickerIs]. */
+    fun pickerIs(picker: FolderPicker?) {
+        if (picker === lastPicker) return
+        lastPicker = picker
         picking = false
     }
 

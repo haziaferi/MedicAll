@@ -14,8 +14,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -25,8 +23,10 @@ import androidx.compose.ui.semantics.semantics
 import com.hazia.medicall.ui.app.Band
 import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.FolderCheck
+import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.Held
 import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.screens.firstrun.PassphraseStep
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -35,8 +35,11 @@ import com.hazia.medicall.ui.theme.MedicAllTheme
 import com.hazia.medicall.ui.theme.Space
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 
 object SyncFoldersText {
     const val title = "Sync folders"
@@ -87,12 +90,13 @@ val LocalTimeNow = staticCompositionLocalOf<() -> String?> { { null } }
  */
 @Composable
 fun SyncFolders(gate: Gate) {
-    val scope = rememberCoroutineScope()
-    val now = LocalTimeNow.current
-    val holder = remember(gate) { SyncFoldersHolder(gate, scope, now) }
+    // Kept while Sync folders is on the stack, not only while drawn: a backup folder picked while the lock closed is
+    // answered to it after the unlock (SPEC:R11, SPEC:R22).
+    val holder = gate.held(Screen.SyncFolders) { SyncFoldersHolder(gate) }
+    holder.now = LocalTimeNow.current
     LaunchedEffect(holder) { holder.load() }
     // A new picker (the activity made again): one left open with the old activity may never answer.
-    LaunchedEffect(holder, gate.picker) { holder.pickerChanged() }
+    LaunchedEffect(holder, gate.picker) { holder.pickerIs(gate.picker) }
 
     val unlocking = holder.unlocking
     if (unlocking != null) {
@@ -183,12 +187,20 @@ internal sealed interface BackupNote {
  * Sync folders' state: the folders as the device last gave them, what each action found, and the folder whose
  * passphrase is asked again. Device calls run on the gate's IO dispatcher; a call that fails gives words, never a
  * crash. After a folder is read or its backup folder chosen, the gate refreshes (the profiles may have changed).
+ *
+ * Kept by [Gate.held] while Sync folders is on the stack, so the lock (which takes the screen out of composition) does
+ * not end it; its work stops when the screen leaves the stack ([ended]).
  */
-internal class SyncFoldersHolder(
-    private val gate: Gate,
-    private val scope: CoroutineScope,
-    private val now: () -> String?,
-) {
+internal class SyncFoldersHolder(private val gate: Gate) : Held {
+    private val scope = CoroutineScope(SupervisorJob() + gate.io)
+
+    /** The time of day, as the screen's caller gives it ([LocalTimeNow]); set by each composition. */
+    @Volatile
+    var now: () -> String? = { null }
+
+    override fun ended() {
+        scope.cancel()
+    }
     var folders: List<FolderView> by mutableStateOf(emptyList())
         private set
     val notes = mutableStateMapOf<String, FolderNote>()
@@ -235,8 +247,15 @@ internal class SyncFoldersHolder(
     var picking: Boolean by mutableStateOf(false)
         private set
 
-    /** See [picking]: a new picker frees "Choose backup folder" from one that may never answer. */
-    fun pickerChanged() {
+    private var lastPicker: FolderPicker? = null
+
+    /**
+     * See [picking]: a new picker (the activity made again) frees "Choose backup folder" from one that may never answer.
+     * The same picker drawn again (after the lock) is no change: its answer is still on its way.
+     */
+    fun pickerIs(picker: FolderPicker?) {
+        if (picker === lastPicker) return
+        lastPicker = picker
         picking = false
     }
 
