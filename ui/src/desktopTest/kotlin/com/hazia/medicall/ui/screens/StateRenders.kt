@@ -19,6 +19,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.unit.Density
 import com.hazia.medicall.core.look.Palette
 import com.hazia.medicall.ui.app.DevicePort
@@ -42,6 +44,7 @@ import org.jetbrains.skia.Image
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The screens' states with words in them (a refusal, a wait, a failure), which [ScreenRenders]' resting states don't
@@ -158,27 +161,39 @@ class StateRenders {
         }
     }
 
-    private fun render(out: File, case: Case, dark: Boolean, widthDp: Int, fontScale: Float, heightDp: Int, suffix: String) {
+    /** The lock screen hides the keyboard during a wait: a no-op one, as its own tests give it, not the platform's. */
+    private object NoKeyboard : SoftwareKeyboardController {
+        override fun show() = Unit
+        override fun hide() = Unit
+    }
+
+    private fun render(out: File, case: Case, dark: Boolean, widthDp: Int, fontScale: Float, heightDp: Int, suffix: String) =
+        withinDeadline("${case.name} ${if (dark) "dark" else "light"} $suffix", DEADLINE_SECONDS) { draw(out, case, dark, widthDp, fontScale, heightDp, suffix) }
+
+    private fun draw(out: File, case: Case, dark: Boolean, widthDp: Int, fontScale: Float, heightDp: Int, suffix: String) {
         val density = 2f
         runSkikoComposeUiTest(
             size = Size(widthDp * density, heightDp * density),
             density = Density(density, fontScale),
+            testTimeout = 60.seconds,
         ) {
             val s = Steps()
             val gate = Gate(case.device(), s.io, s.ui)
+            // The screens' clock moves only by these steps: a countdown or a cursor never keeps a wait going.
             mainClock.autoAdvance = false
             setContent {
-                CompositionLocalProvider(LocalVersionName provides "0.0.1", LocalTimeNow provides { "10:42" }) {
+                CompositionLocalProvider(
+                    LocalVersionName provides "0.0.1",
+                    LocalTimeNow provides { "10:42" },
+                    LocalSoftwareKeyboardController provides NoKeyboard,
+                ) {
                     MedicAllTheme(Palette.ALBARELLO, dark) { (case.screen?.invoke(gate) ?: { Root(gate) })() }
                 }
             }
             settle(s)
             case.reach(this, gate, s)
-            // Resource fonts and icons load over a few frames.
-            repeat(10) {
-                Thread.sleep(20)
-                settle(s)
-            }
+            // Resource fonts and icons load over a few frames: a fixed count, on the screens' own clock.
+            repeat(16) { settle(s) }
             val image = trimmed(Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()))
             val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
             File(out, "${case.name}-${if (dark) "dark" else "light"}-$suffix.png").writeBytes(bytes)
@@ -187,6 +202,8 @@ class StateRenders {
     }
 
     private companion object {
+        /** How long one render may take before it fails by name, well inside CI's 30 minutes for the whole Gate. */
+        const val DEADLINE_SECONDS = 90L
         const val PIN = "1234"
         val A = ProfileRef("folder-a", "profile-a")
     }

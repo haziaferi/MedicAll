@@ -117,7 +117,10 @@ class ScreenRenders {
         assertTrue(written >= 40, "$written renders")
     }
 
-    private fun render(out: File, case: Case, dark: Boolean, widthDp: Float, fontScale: Float, heightDp: Int, suffix: String) {
+    private fun render(out: File, case: Case, dark: Boolean, widthDp: Float, fontScale: Float, heightDp: Int, suffix: String) =
+        withinDeadline("${case.name} ${if (dark) "dark" else "light"} $suffix") { draw(out, case, dark, widthDp, fontScale, heightDp, suffix) }
+
+    private fun draw(out: File, case: Case, dark: Boolean, widthDp: Float, fontScale: Float, heightDp: Int, suffix: String) {
         val steps = Steps()
         val gate = Gate(case.device(), steps.io, steps.ui).apply { attach(FakeFingerprint(), answeringPicker) }
         steps.settle()
@@ -153,6 +156,25 @@ class ScreenRenders {
         const val PASSPHRASE = "correct horse battery"
         const val FOLDER_B = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFolder%20B"
     }
+}
+
+/**
+ * Runs [block] on a daemon thread and fails naming [what] when it takes longer than [seconds]: a render that hangs
+ * (a screen's wait that never settles) fails at once, by name, instead of holding the Gate until CI cancels it.
+ */
+internal fun withinDeadline(what: String, seconds: Long = 90, block: () -> Unit) {
+    var failure: Throwable? = null
+    val worker = Thread({ try { block() } catch (t: Throwable) { failure = t } }, "render $what").apply {
+        isDaemon = true
+        start()
+    }
+    worker.join(seconds * 1000)
+    if (worker.isAlive) {
+        val where = worker.stackTrace.take(12).joinToString("\n  at ")
+        worker.interrupt()
+        throw AssertionError("$what took over $seconds s; it was at:\n  at $where")
+    }
+    failure?.let { throw it }
 }
 
 /** [image] cut 48 px below its last row that differs from the ground (its bottom-right pixel). */
