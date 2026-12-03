@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.hazia.medicall.ui.app.Band
+import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.ProfileView
 import com.hazia.medicall.ui.app.Screen
@@ -52,6 +53,7 @@ object ProfileListText {
     const val isOpen = "Open now"
     const val hidden = "Not shown on this device"
     const val chooseFolder = "Which sync folder holds it?"
+    const val foldersUnread = "Couldn't read the sync folders. Add profile tries again."
     fun addTo(folder: String) = "Add a profile to $folder"
     fun settingsOf(name: String) = "Settings of $name"
     fun bornOn(date: String) = "Born $date"
@@ -105,12 +107,19 @@ fun ProfileList(gate: Gate) {
                     }, onSettings = { gate.push(Screen.ProfileDetail(p.ref)) })
                 }
             }
+            if (actions.foldersFailed) Refusal(ProfileListText.foldersUnread)
             ActionRow(MedicAllIcons.Phosphor.UserPlus, ProfileListText.addProfile) {
-                when {
-                    openFolders.size == 1 -> gate.push(Screen.NewProfile(openFolders.single().id))
-                    openFolders.size > 1 -> choosingFolder = !choosingFolder
-                    // The folders are still being read: the folder of the profiles listed, if any.
-                    else -> profiles.firstOrNull()?.let { gate.push(Screen.NewProfile(it.ref.folderId)) }
+                fun addTo(open: List<FolderView>) {
+                    when {
+                        open.size == 1 -> gate.push(Screen.NewProfile(open.single().id))
+                        open.size > 1 -> choosingFolder = !choosingFolder
+                    }
+                }
+                // The folders not read yet, or their read failed: read them, then go on, never guessing the folder.
+                if (openFolders.isEmpty()) {
+                    actions.loadFolders(where = Screen.Profiles) { all -> addTo(all.filter { it.open }) }
+                } else {
+                    addTo(openFolders)
                 }
             }
             if (choosingFolder && openFolders.size > 1) {

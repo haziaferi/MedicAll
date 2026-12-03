@@ -29,6 +29,8 @@ import com.hazia.medicall.ui.app.setLargeFontContent
 import com.hazia.medicall.ui.theme.MedicAllTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Draws [gate]'s screens in the theme, as the app does. */
@@ -203,8 +205,15 @@ class ProfilesTest {
         assertEquals(null, gate.openProfile.value)
         assertEquals(listOf<Screen>(Screen.Profiles), gate.stack)
         onNodeWithText(ProfileListText.addProfile).assertExists()
+        // The detail screens left the stack, and their held state with them: none comes back.
+        val fresh = ProfileDetailState(gate)
+        assertSame(fresh, gate.held(Screen.ProfileDetail(a)) { fresh })
     }
 
+    /**
+     * The screens show the modules the device gives a new profile: every one (SPEC:R14). The fake gives every one, as
+     * `DevicePort.addProfile` says the device must; the real device's default is tested in :data's ProfileTest.
+     */
     @Test
     fun newProfileHasEveryModuleOn_SPEC_R14() = runComposeUiTest {
         val fake = FakeDevice().apply {
@@ -372,8 +381,106 @@ class ProfilesTest {
         gate.push(Screen.Profiles)
         settle(io, ui)
         assertNoTextCut()
+        // The folder chooser's rows, with the long folder label.
+        onNodeWithText(ProfileListText.addProfile).performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText(ProfileListText.chooseFolder).assertExists()
+        assertNoTextCut()
         gate.push(Screen.NewProfile("folder-a"))
         settle(io, ui)
         assertNoTextCut()
+    }
+
+    @Test
+    fun reenteredNewProfileIsNotClosedByAnEarlierAdd_SPEC_R14() = runComposeUiTest {
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            addShownProfile("folder-a", "profile-a", "Profile A")
+        }
+        val gate = Gate(fake, io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        gate.push(Screen.Profiles)
+        gate.push(Screen.NewProfile("folder-a"))
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile B")
+        onNodeWithText(NewProfileText.add).performScrollTo().performClick()
+        // Back to the profile list, and in again, before the device has answered the Add.
+        gate.back()
+        waitForIdle()
+        onNodeWithText(ProfileListText.title).assertExists()
+        gate.push(Screen.NewProfile("folder-a"))
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
+        settle(io, ui)
+        assertEquals(listOf("addProfile folder-a Profile B null"), fake.changes())
+        assertEquals(Screen.NewProfile("folder-a"), gate.stack.last())
+        onNode(hasSetTextAction() and hasText("Profile C")).assertExists()
+    }
+
+    @Test
+    fun addProfileReadsTheFoldersAgainAfterAFailure() = runComposeUiTest {
+        // Every profile in the bin, and the first read of the folders fails: the list says so.
+        val fake = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            foldersFailures = 1
+        }
+        val gate = Gate(fake, io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        assertEquals(listOf<Screen>(Screen.Profiles), gate.stack)
+        onNodeWithText(ProfileListText.foldersUnread).assertExists()
+
+        // Add profile reads them again, then goes on to the one folder; a second tap meanwhile adds nothing.
+        onNodeWithText(ProfileListText.addProfile).performScrollTo().performClick()
+        onNodeWithText(ProfileListText.addProfile).performClick()
+        settle(io, ui)
+        assertEquals(listOf(Screen.Profiles, Screen.NewProfile("folder-a")), gate.stack)
+    }
+
+    @Test
+    fun foldersReadAfterLeavingTheListOpenNothing() = runComposeUiTest {
+        val fake = twoProfiles().apply { foldersFailures = 1 }
+        val gate = Gate(fake, io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        gate.push(Screen.Profiles)
+        settle(io, ui)
+        onNodeWithText(ProfileListText.foldersUnread).assertExists()
+        // Add profile, then a profile opened before the folders are read: the read lands on Home and opens nothing.
+        onNodeWithText(ProfileListText.addProfile).performScrollTo().performClick()
+        onNodeWithText("Profile B").performClick()
+        settle(io, ui)
+        assertEquals(listOf<Screen>(Screen.Home), gate.stack)
+    }
+
+    @Test
+    fun aFailedTapKeepsALaterOneOnItsWay() {
+        val intended = Intended()
+        intended.tapped("palette", Palette.MURANO)
+        intended.tapped("palette", Palette.CAPSULE)
+        // The first fails while the second is still on its way: the second stays shown.
+        intended.answered("palette", ok = false)
+        assertEquals(Palette.CAPSULE, intended.shown("palette", Palette.ALBARELLO))
+        intended.answered("palette", ok = true)
+        assertEquals(Palette.CAPSULE, intended.shown("palette", Palette.ALBARELLO))
+        // Every tap answered: the next profiles the gate reads are shown.
+        intended.settled()
+        assertEquals(Palette.ALBARELLO, intended.shown("palette", Palette.ALBARELLO))
+        // A failure with nothing else on its way shows the device's value at once.
+        intended.tapped("palette", Palette.MURANO)
+        intended.answered("palette", ok = false)
+        assertEquals(Palette.ALBARELLO, intended.shown("palette", Palette.ALBARELLO))
+    }
+
+    @Test
+    fun birthDateRangeEndsToday_SPEC_R14() {
+        assertTrue(isBirthDateAllowed("2026-12-03", today = "2026-12-03"))
+        assertFalse(isBirthDateAllowed("2026-12-04", today = "2026-12-03"))
+        assertTrue(isBirthDateAllowed("1900-01-01", today = "2026-12-03"))
+        assertFalse(isBirthDateAllowed("1899-12-31", today = "2026-12-03"))
+        assertTrue(isBirthDateAllowed("2024-02-29", today = "2026-12-03"))
+        assertFalse(isBirthDateAllowed("2023-02-29", today = "2026-12-03"))
+        assertFalse(isBirthDateAllowed("1900-02-29", today = "2026-12-03"))
     }
 }

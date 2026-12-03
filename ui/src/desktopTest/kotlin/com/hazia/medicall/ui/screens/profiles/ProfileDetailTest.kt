@@ -6,11 +6,15 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -240,7 +244,88 @@ class ProfileDetailTest {
     }
 
     @Test
+    fun switchMovesWhenTapped_SPEC_R14() = runComposeUiTest {
+        onDetailOfA()
+        // The device has not answered yet: the switch shows what was tapped all the same.
+        switch(ProfileDetailText.results).performClick()
+        waitForIdle()
+        switch(ProfileDetailText.results).assertIsOff()
+        // A second tap before the answer turns it back: two writes, never the same value twice.
+        switch(ProfileDetailText.results).performClick()
+        waitForIdle()
+        switch(ProfileDetailText.results).assertIsOn()
+        settle(io, ui)
+        assertEquals(listOf("setModule profile-a RESULTS false", "setModule profile-a RESULTS true"), fake.changes())
+        switch(ProfileDetailText.results).assertIsOn()
+    }
+
+    @Test
+    fun failedSwitchGoesBackAndSaysSoInView_SPEC_R14() = runComposeUiTest {
+        var failing = true
+        val flaky = object : DevicePort by fake {
+            override suspend fun setPaletteHere(ref: ProfileRef, palette: Palette) {
+                if (failing) error("setPaletteHere failed (scripted)")
+                fake.setPaletteHere(ref, palette)
+            }
+        }
+        onDetailOfA(flaky)
+        // A choice low on the screen: the words that it failed are in view, not only at the top.
+        onNodeWithText(ProfileDetailText.paletteName(Palette.MURANO)).performScrollTo().performClick()
+        waitForIdle()
+        // Shown at once, before the device answers.
+        onNode(hasText(ProfileDetailText.paletteName(Palette.MURANO)) and isSelectable()).assertIsSelected()
+        settle(io, ui)
+        onNode(hasText(ProfileDetailText.paletteName(Palette.ALBARELLO)) and isSelectable()).assertIsSelected()
+        // The screen is scrolled: the top, where the words once were, is out of view.
+        onNodeWithText(ProfileDetailText.save).assertIsNotDisplayed()
+        onNodeWithText(ProfileFieldsText.failed).assertIsDisplayed()
+
+        // A later tap clears them only once it has gone through.
+        failing = false
+        onNodeWithText(ProfileDetailText.paletteName(Palette.CAPSULE)).performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText(ProfileFieldsText.failed).assertIsDisplayed()
+        settle(io, ui)
+        onNodeWithText(ProfileFieldsText.failed).assertDoesNotExist()
+        assertEquals(listOf("setPaletteHere profile-a CAPSULE"), fake.changes())
+    }
+
+    @Test
+    fun hidingWritesAnEditFirst_SPEC_R110() = runComposeUiTest {
+        // One shown profile: hiding it moves off to the profile list, which closes this screen.
+        val one = FakeDevice().apply {
+            addFolder("folder-a", "Folder A")
+            addShownProfile("folder-a", "profile-a", "Profile A")
+        }
+        val gate = Gate(one, io, ui)
+        showRoot(gate)
+        settle(io, ui)
+        gate.push(Screen.Profiles)
+        gate.push(Screen.ProfileDetail(a))
+        waitForIdle()
+
+        // An edit that would be refused stops the switch, and says why.
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("  ")
+        switch(ProfileDetailText.shown).performClick()
+        settle(io, ui)
+        onNodeWithText(ProfileFieldsText.nameMissing).assertExists()
+        // Far below the field: why the switch did not move is said in view too.
+        onNodeWithText(ProfileDetailText.fixFieldsFirst).assertIsDisplayed()
+        switch(ProfileDetailText.shown).assertIsOn()
+        assertEquals(emptyList(), one.changes())
+
+        // A good edit is written before the profile is hidden, so it is not lost with the screen.
+        onNode(hasSetTextAction() and hasText(ProfileFieldsText.name)).performTextReplacement("Profile C")
+        switch(ProfileDetailText.shown).performClick()
+        settle(io, ui)
+        assertEquals(listOf("rename profile-a Profile C", "setShownHere profile-a false"), one.changes())
+        assertEquals(listOf<Screen>(Screen.Profiles), gate.stack)
+    }
+
+    @Test
     fun remindersSwitchIsPerDevice_SPEC_R110() = runComposeUiTest {
+        // Here: the switch writes this device's own setting (setRemindersHere) for this profile alone. That the
+        // setting stays on this device, unsynced, is tested across two devices in :data's ProfileOnDeviceTest.
         onDetailOfA()
         onNodeWithText(ProfileDetailText.thisDeviceOnly).assertExists()
         switch(ProfileDetailText.reminders).performClick()

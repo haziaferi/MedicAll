@@ -1,6 +1,7 @@
 // Provisional layout (phase 2b thin pass, owner 2026-12-02): refined later.
 package com.hazia.medicall.ui.screens.profiles
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.hazia.medicall.ui.app.DevicePort
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.theme.MedicAllComponents
 import com.hazia.medicall.ui.theme.MedicAllIcons
 import com.hazia.medicall.ui.theme.MedicAllTheme
@@ -44,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import org.jetbrains.compose.resources.painterResource
 
 object ProfileFieldsText {
@@ -64,12 +68,26 @@ object ProfileFieldsText {
 internal class ProfileActions(private val gate: Gate) {
     private val scope = CoroutineScope(SupervisorJob() + gate.ui)
 
-    /** Whether the last change failed on the device; shown as words, never a crash. */
+    /**
+     * Whether the last change failed on the device; shown as words, never a crash. A later change clears it only once
+     * it has gone through, so the words stay while the next one is on its way.
+     */
     var failed by mutableStateOf(false)
         private set
 
-    /** The folders joined, as of the last [loadFolders]. */
+    /**
+     * The screen left the stack ([Held.ended]): a change still on its way reaches the device, but its `done` is not run,
+     * as it would act on a screen since opened again in its place.
+     */
+    @Volatile
+    var ended = false
+
+    /** The folders joined, as of the last [loadFolders] that succeeded. */
     var folders by mutableStateOf<List<FolderView>>(emptyList())
+        private set
+
+    /** Whether the last [loadFolders] failed: the profile list says so, and Add profile tries again. */
+    var foldersFailed by mutableStateOf(false)
         private set
 
     /** One change at a time, in the order tapped, so two quick taps never write the same profile at once. */
@@ -82,21 +100,25 @@ internal class ProfileActions(private val gate: Gate) {
     /** Changes tapped and not yet answered; read and written on the UI dispatcher only. */
     private var pending = 0
 
-    /** Runs [change] on the device, then [done] if it succeeded, then refreshes the gate. Called on the UI thread. */
-    fun change(done: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
-        failed = false
+    /**
+     * Runs [change] on the device, then [done] if it succeeded or [undone] if it failed (unless the screen [ended]), then
+     * refreshes the gate. Called on the UI thread.
+     */
+    fun change(done: () -> Unit = {}, undone: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
         setPending(+1)
         scope.launch {
             try {
                 changing.withLock {
-                    try {
+                    val ok = try {
                         withContext(gate.io) { gate.device.change() }
-                        done()
+                        true
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        failed = true
+                        false
                     }
+                    failed = !ok
+                    if (!ended) if (ok) done() else undone()
                 }
                 gate.refresh()
             } finally {
@@ -111,7 +133,7 @@ internal class ProfileActions(private val gate: Gate) {
      */
     fun changeOnce(done: () -> Unit = {}, change: suspend DevicePort.() -> Unit) {
         if (busy) return
-        change(done, change)
+        change(done = done, change = change)
     }
 
     private fun setPending(by: Int) {
@@ -119,16 +141,69 @@ internal class ProfileActions(private val gate: Gate) {
         busy = pending > 0
     }
 
-    fun loadFolders() {
+    /** Whether a read of the folders with something to do after it is on its way: Add profile waits for it. */
+    var readingFolders by mutableStateOf(false)
+        private set
+
+    /**
+     * Reads the folders again, then gives them to [then] if they could be read, unless the screen is no longer
+     * [where]: the person moved on meanwhile. Called on the UI thread; nothing while another read with a [then] is on
+     * its way, so two taps act once.
+     */
+    fun loadFolders(where: Screen? = null, then: ((List<FolderView>) -> Unit)? = null) {
+        if (then != null) {
+            if (readingFolders) return
+            readingFolders = true
+        }
         scope.launch {
             try {
                 folders = withContext(gate.io) { gate.device.folders() }
+                foldersFailed = false
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Kept as they were: the list then shows no folder headings.
+                // Kept as they were; the list says they could not be read.
+                foldersFailed = true
+                return@launch
+            } finally {
+                if (then != null) readingFolders = false
             }
+            if (then != null && (where == null || gate.stack.lastOrNull() == where)) then(folders)
         }
+    }
+}
+
+/**
+ * What the person tapped on a switch or a choice, shown at once while the device has not answered (the profiles the
+ * gate holds change only with its next refresh). A tap that fails goes back to what the device has; once every tap of
+ * a control has been answered, the next profiles the gate reads are shown again. Read and written on the UI thread.
+ */
+internal class Intended {
+    private data class Entry(val value: Any, val pending: Int)
+
+    private val entries = mutableStateMapOf<String, Entry>()
+
+    /** What control [key] shows: the last tap on its way, else [actual]. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> shown(key: String, actual: T): T = (entries[key]?.value as T?) ?: actual
+
+    fun tapped(key: String, value: Any) {
+        entries[key] = Entry(value, (entries[key]?.pending ?: 0) + 1)
+    }
+
+    /**
+     * One tap of [key] answered. A failure with no later tap on its way shows what the device has again at once; with
+     * one on its way, that later tap stays shown.
+     */
+    fun answered(key: String, ok: Boolean) {
+        val e = entries[key] ?: return
+        val left = e.pending - 1
+        if (!ok && left == 0) entries.remove(key) else entries[key] = e.copy(pending = left)
+    }
+
+    /** New profiles from the gate: the controls whose taps are all answered show them. */
+    fun settled() {
+        entries.keys.filter { entries[it]?.pending == 0 }.forEach { entries.remove(it) }
     }
 }
 
@@ -240,6 +315,23 @@ internal fun Refusal(words: String) {
     ) {
         Icon(painterResource(MedicAllIcons.Phosphor.Info), contentDescription = null, Modifier.size(Space.icon), tint = c.error)
         Text(words, style = MedicAllTheme.type.body, color = c.error, modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * "Couldn't save" under a screen's scrolling content, outside it, so the words are in view whichever control failed,
+ * the top of the screen or the bottom.
+ */
+@Composable
+internal fun FailureBar(actions: ProfileActions, refusal: String? = null) {
+    if (!actions.failed && refusal == null) return
+    val c = MedicAllTheme.colours
+    Column(
+        Modifier.fillMaxWidth().background(c.card).padding(horizontal = Space.screenMargin, vertical = Space.steps(3)),
+        verticalArrangement = Arrangement.spacedBy(Space.steps(2)),
+    ) {
+        if (refusal != null) Refusal(refusal)
+        if (actions.failed) Refusal(ProfileFieldsText.failed)
     }
 }
 

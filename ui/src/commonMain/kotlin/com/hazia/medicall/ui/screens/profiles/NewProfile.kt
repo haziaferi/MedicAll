@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import com.hazia.medicall.ui.app.Band
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.Held
 import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.theme.FocusRingTarget
 import com.hazia.medicall.ui.theme.MedicAllComponents
@@ -45,40 +46,49 @@ fun NewProfile(gate: Gate, folderId: String) {
     LaunchedEffect(state) { actions.loadFolders() }
     val folder = actions.folders.firstOrNull { it.id == folderId }
 
-    Column(Modifier.fillMaxSize().background(c.ground).imePadding().verticalScroll(rememberScrollState())) {
-        Band(NewProfileText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
-        Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
-            if (folder != null && actions.folders.count { it.open } > 1) {
-                Text(NewProfileText.inFolder(folder.label), style = MedicAllTheme.type.body, color = c.mutedText)
-            }
-            if (actions.failed) Refusal(ProfileFieldsText.failed)
-            ProfileFields(fields)
-            Text(NewProfileText.modulesOn, style = MedicAllTheme.type.body, color = c.mutedText)
-            FocusRingTarget { m ->
-                Button(
-                    onClick = {
-                        val newName = fields.name.text.toString().trim()
-                        val date = BirthDateEntry.of(fields.birthDate.text.toString())
-                        fields.nameMissing = newName.isEmpty()
-                        fields.dateRefused = date == BirthDateEntry.Refused
-                        if (!fields.nameMissing && !fields.dateRefused) {
-                            actions.changeOnce(done = { if (gate.stack.lastOrNull() == here) gate.back() }) {
-                                addProfile(folderId, newName, (date as? BirthDateEntry.Date)?.iso)
+    Column(Modifier.fillMaxSize().background(c.ground).imePadding()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Band(NewProfileText.title, profileName = bandProfileName(gate), onBack = { gate.back() }, onSettings = null)
+            Column(Modifier.padding(Space.screenMargin), verticalArrangement = Arrangement.spacedBy(Space.steps(4))) {
+                if (folder != null && actions.folders.count { it.open } > 1) {
+                    Text(NewProfileText.inFolder(folder.label), style = MedicAllTheme.type.body, color = c.mutedText)
+                }
+                ProfileFields(fields)
+                Text(NewProfileText.modulesOn, style = MedicAllTheme.type.body, color = c.mutedText)
+                FocusRingTarget { m ->
+                    Button(
+                        onClick = {
+                            val newName = fields.name.text.toString().trim()
+                            val date = BirthDateEntry.of(fields.birthDate.text.toString())
+                            fields.nameMissing = newName.isEmpty()
+                            fields.dateRefused = date == BirthDateEntry.Refused
+                            if (!fields.nameMissing && !fields.dateRefused) {
+                                actions.changeOnce(done = { if (gate.stack.lastOrNull() == here) gate.back() }) {
+                                    addProfile(folderId, newName, (date as? BirthDateEntry.Date)?.iso)
+                                }
                             }
-                        }
-                    },
-                    enabled = !actions.busy,
-                    modifier = m,
-                    shape = MedicAllComponents.buttonShape,
-                    colors = MedicAllComponents.buttonColours(),
-                ) { Text(NewProfileText.add) }
+                        },
+                        enabled = !actions.busy,
+                        modifier = m,
+                        shape = MedicAllComponents.buttonShape,
+                        colors = MedicAllComponents.buttonColours(),
+                    ) { Text(NewProfileText.add) }
+                }
             }
         }
+        FailureBar(actions)
     }
 }
 
-/** The new profile screen's state, kept by [Gate.held] while the screen is on the stack. */
-internal class NewProfileState(gate: Gate) {
+/**
+ * The new profile screen's state, kept by [Gate.held] while the screen is on the stack. Once it leaves, an Add still on
+ * its way reaches the device but closes nothing: the screen may have been opened again since.
+ */
+internal class NewProfileState(gate: Gate) : Held {
     val actions = ProfileActions(gate)
     val fields = FieldsState()
+
+    override fun ended() {
+        actions.ended = true
+    }
 }
