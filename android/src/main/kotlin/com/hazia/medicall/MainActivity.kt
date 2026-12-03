@@ -70,13 +70,18 @@ class MainActivity : ComponentActivity() {
     // The result may reach a later instance than the one that asked (recreated, or the process restarted): the
     // process-level holder in MedicAllApp decides who gets it.
     private val openTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        // A folder the app already holds (a sync or backup folder picked again) keeps its grant whatever happens to
+        // this pick: grants are kept once per folder, not counted, so only one this pick made may be released.
+        val alreadyHeld = uri != null && contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
         // Kept across restarts, read and write, as the sync and backup folders need (SPEC:R110, SPEC:R22).
         val kept = uri?.takeIf {
             runCatching {
                 contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }.isSuccess
         }
-        app.pickReturned(kept)
+        app.pickReturned(kept, grantMadeNow = kept != null && !alreadyHeld)
     }
 
     private val picker = FolderPicker { done ->

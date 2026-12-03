@@ -105,12 +105,13 @@ open class MedicAllApp : Application() {
 
     /**
      * Activity instance [requester] opens the picker for [done]. A pick still pending is answered `null` first, so
-     * every caller hears once. Main thread.
+     * every caller hears once; one whose activity is gone is dropped unanswered, since its `done` could reset the state
+     * of a screen that is on show now. Main thread.
      */
     internal fun pickStarted(requester: Int, done: (String?) -> Unit) {
         val earlier = pending
         pending = PendingPick(requester, done)
-        earlier?.done?.invoke(null)
+        if (earlier != null && earlier.requester in liveRequesters) earlier.done(null)
     }
 
     /** The picker could not open: the caller gets null. Main thread. */
@@ -122,33 +123,39 @@ open class MedicAllApp : Application() {
 
     /**
      * The system picker returned [uri] (null: none chosen or its grant not taken), to whichever activity instance is
-     * alive now. Main thread.
+     * alive now; [grantMadeNow] says the persisted grant on it was taken by this pick, not held before. Main thread.
      * - The instance that asked is gone (recreated, or the process restarted, so nothing is pending): no screen waits
-     *   for it, and the grant just taken is released, so no unused grant is kept.
+     *   for it, and a grant this pick made is released, so no unused grant is kept. A grant held before (a sync or
+     *   backup folder picked again) is never released here: grants are not counted, so releasing it would cut off the
+     *   folder that uses it (SPEC:R110, SPEC:R22).
      * - The lock is closed (SPEC:R11): the folder is held and handed to the same `done` once the gate is past the
      *   lock ([deliverAfterUnlock]); nothing reaches a screen behind the lock.
      * - Otherwise `done(uri)` at once.
      */
-    internal fun pickReturned(uri: Uri?) {
+    internal fun pickReturned(uri: Uri?, grantMadeNow: Boolean) {
         val p = pending
         pending = null
         if (p == null || p.requester !in liveRequesters) {
-            uri?.let(::releaseGrant)
+            if (uri != null && grantMadeNow) releaseGrant(uri)
             return
         }
         if (uri == null) return p.done(null)
         val device = device
         val gate = gate
         if (device == null || gate == null || !closed(device, gate.state.value)) return p.done(uri.toString())
-        deliverAfterUnlock(p, uri, device, gate)
+        deliverAfterUnlock(p, uri, grantMadeNow, device, gate)
     }
 
-    private fun deliverAfterUnlock(p: PendingPick, uri: Uri, device: DevicePort, gate: Gate) {
+    /**
+     * Hands [uri] to [p] once the lock is open. Bounded and accepted: a pick nobody unlocks for waits as long as the
+     * process lives, and if the process dies first the grant it took stays held (one folder's grant, unused).
+     */
+    private fun deliverAfterUnlock(p: PendingPick, uri: Uri, grantMadeNow: Boolean, device: DevicePort, gate: Gate) {
         mainScope.launch {
             // The gate's state moves when the lock opens (Locked to Ready, or another state past it); the lock itself
             // is read too, since the gate may not have refreshed yet when the lock closed.
             gate.state.first { !closed(device, it) }
-            if (p.requester in liveRequesters) p.done(uri.toString()) else releaseGrant(uri)
+            if (p.requester in liveRequesters) p.done(uri.toString()) else if (grantMadeNow) releaseGrant(uri)
         }
     }
 

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.hazia.medicall.ui.app.FailedText
@@ -158,6 +159,68 @@ class MainActivityTest {
     }
 
     @Test
+    fun repickOfAHeldFolderAfterRecreateKeepsItsGrant_SPEC_R110() {
+        // Folder A is already a sync or backup folder: its grant was taken when it was first picked.
+        app.contentResolver.takePersistableUriPermission(FOLDER_A, READ_WRITE)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var code = 0
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { }
+                code = pickRequestCode(it)
+            }
+            // The activity that asked is gone; the person picked the folder the app already holds.
+            scenario.recreate()
+            scenario.onActivity { returnPick(it, code, FOLDER_A) }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("a grant this pick did not make is not released", app.hasGrant(FOLDER_A))
+        }
+    }
+
+    @Test
+    fun stalePickIsNotAnsweredByTheNextOne() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var stale: String? = NOT_ANSWERED
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { uri -> stale = uri }
+                pickRequestCode(it)
+            }
+            // The activity that asked is gone with its screen; its pick never came back.
+            scenario.recreate()
+            var current: String? = NOT_ANSWERED
+            scenario.onActivity {
+                requireNotNull(app.builtGate.picker).pick { uri -> current = uri }
+                assertEquals("a gone screen's done is not called: it could reset the current screen", NOT_ANSWERED, stale)
+                returnPick(it, pickRequestCode(it), FOLDER_A)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(NOT_ANSWERED, stale)
+            assertEquals(FOLDER_A.toString(), current)
+        }
+    }
+
+    @Test
+    fun systemBarsFollowADarkModeSwitch() {
+        RuntimeEnvironment.setQualifiers("notnight")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            app.awaitGate { it == GateState.Ready }
+            var before: MainActivity? = null
+            scenario.onActivity {
+                before = it
+                assertTrue("light: dark bar icons", it.lightStatusBar())
+            }
+            // uiMode is in configChanges: the activity stays and hears of the switch.
+            RuntimeEnvironment.setQualifiers("night")
+            scenario.onActivity {
+                assertTrue("the same activity, not a recreated one", it === before)
+                it.onConfigurationChanged(it.resources.configuration)
+                assertFalse("dark: light bar icons", it.lightStatusBar())
+            }
+        }
+    }
+
+    @Test
     fun windowIsNotSecureWhenLockOff_SPEC_R11() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             app.awaitGate { it == GateState.Ready }
@@ -207,9 +270,13 @@ class MainActivityTest {
         for (s in listOf("cloud-backup", "device-transfer")) assertEquals(s, ALL_DOMAINS, excluded[s])
     }
 
+    private fun MainActivity.lightStatusBar() =
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
+
     private fun MainActivity.isSecure() = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
     private companion object {
+        const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         const val ANDROID = "http://schemas.android.com/apk/res/android"
         val ALL_DOMAINS = setOf(
             "root", "file", "database", "sharedpref", "external",
