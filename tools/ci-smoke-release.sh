@@ -36,6 +36,12 @@ pid=$(adb shell pidof "$pkg" | tr -d '\r')
 if [ "$seen" -ne 1 ]; then
   # What the window held when the wait gave up, and where every thread of the app stood (google_apis images allow root).
   echo "On screen: $(grep -oE '(text|content-desc)="[^"]+"' "$out/window.xml" 2>/dev/null | tr '\n' ' ')"
+  # FLAG_SECURE stays on until the device is built and bound with the lock off (MainActivity): still SECURE means the
+  # app never got that far; a cleared flag with first run in the screenshot means only the window dump missed it.
+  adb exec-out screencap -p > "$out/screen.png" 2>/dev/null
+  adb shell dumpsys window windows > "$out/windows.txt" 2>&1
+  echo "The app's window: $(grep -A8 "$pkg/$activity" "$out/windows.txt" | grep -m2 -oE 'fl=[^ ]+.*|mViewVisibility=[^ ]+' | tr '\n' ' ')"
+  adb shell dumpsys activity top > "$out/activity-top.txt" 2>&1
   if [ -n "$pid" ]; then
     adb root > /dev/null 2>&1; sleep 3
     adb shell debuggerd -j "$pid" > "$out/stacks.txt" 2>&1
