@@ -11,16 +11,18 @@
 # changed a field's type. Listed by tools/minified-test-missing.py: run it after adding or changing a test (it prints
 # any rule still needed; CI runs it before the emulator starts).
 
+-keep,allowobfuscation class androidx.concurrent.futures.AbstractResolvableFuture { java.lang.Object getUninterruptibly(java.util.concurrent.Future); }
 -keep,allowobfuscation class androidx.concurrent.futures.CallbackToFutureAdapter { com.google.common.util.concurrent.ListenableFuture getFuture(androidx.concurrent.futures.CallbackToFutureAdapter$Resolver); }
 -keep,allowobfuscation class androidx.concurrent.futures.CallbackToFutureAdapter$Completer { boolean set(java.lang.Object); boolean setException(java.lang.Throwable); }
 -keep,allowobfuscation class androidx.concurrent.futures.CallbackToFutureAdapter$Resolver { java.lang.Object attachCompleter(androidx.concurrent.futures.CallbackToFutureAdapter$Completer); }
 -keep,allowobfuscation class androidx.concurrent.futures.DirectExecutor { androidx.concurrent.futures.DirectExecutor INSTANCE; }
+-keep,allowobfuscation class androidx.concurrent.futures.ResolvableFuture { androidx.concurrent.futures.ResolvableFuture create(); }
 -keep,allowobfuscation class androidx.room.PooledConnection { java.lang.Object usePrepared(java.lang.String,kotlin.jvm.functions.Function1,kotlin.coroutines.Continuation); }
 -keep,allowobfuscation class androidx.room.RoomDatabaseKt { java.lang.Object useReaderConnection(androidx.room.RoomDatabase,kotlin.jvm.functions.Function2,kotlin.coroutines.Continuation); java.lang.Object useWriterConnection(androidx.room.RoomDatabase,kotlin.jvm.functions.Function2,kotlin.coroutines.Continuation); }
 -keep,allowobfuscation class androidx.tracing.Trace { void beginSection(java.lang.String); void endSection(); void forceEnableAppTracing(); }
 -keep,allowobfuscation class com.google.common.util.concurrent.ListenableFuture { void addListener(java.lang.Runnable,java.util.concurrent.Executor); }
 -keep,allowobfuscation class com.hazia.medicall.AndroidDevice { <init>(android.content.Context,com.hazia.medicall.data.device.SealedFile); com.hazia.medicall.data.device.MedicAllDevice getDevice(); java.lang.Object openAll(kotlin.coroutines.Continuation); java.lang.Object sweepOrphans(kotlin.jvm.functions.Function1,kotlin.coroutines.Continuation); void close(); }
--keep,allowobfuscation class com.hazia.medicall.BiometricGate { boolean hasKey$android(); com.hazia.medicall.BiometricGate INSTANCE; javax.crypto.Cipher cipherForPrompt$android(kotlin.jvm.functions.Function1,kotlin.jvm.functions.Function0); }
+-keep,allowobfuscation class com.hazia.medicall.BiometricGate { boolean hasKey$android(); com.hazia.medicall.BiometricGate INSTANCE; javax.crypto.Cipher cipherForPrompt$android(kotlin.jvm.functions.Function1,kotlin.jvm.functions.Function0); void forget(); }
 -keep,allowobfuscation class com.hazia.medicall.DatabaseKey { boolean isNew(); byte[] getBytes(); }
 -keep,allowobfuscation class com.hazia.medicall.DeviceAdapter { java.lang.Object join(java.lang.String,java.lang.String,char[],boolean,kotlin.coroutines.Continuation); java.util.List folders(); }
 -keep,allowobfuscation class com.hazia.medicall.KeyVault { <init>(android.content.Context,java.io.File,java.io.File); <init>(android.content.Context,java.io.File,java.io.File,int,kotlin.jvm.internal.DefaultConstructorMarker); <init>(android.content.Context,java.io.File,kotlin.jvm.functions.Function0); byte[] load(); char[] loadPassphrase(); com.hazia.medicall.DatabaseKey databaseKey(); com.hazia.medicall.KeyVault$Companion Companion; com.hazia.medicall.data.device.SealedFile sealedFile$android(java.io.File); void store(byte[]); void storePassphrase(char[]); }
@@ -49,6 +51,8 @@
 -keep,allowobfuscation class com.hazia.medicall.data.device.SealedFile { byte[] read(); void write(byte[]); }
 -keep,allowobfuscation class com.hazia.medicall.ui.app.FolderView { java.lang.String getLabel(); }
 -keep,allowobfuscation class kotlin.LazyKt { kotlin.Lazy lazy(kotlin.jvm.functions.Function0); }
+-keep,allowobfuscation class kotlin.Pair { java.lang.Object getSecond(); }
+-keep,allowobfuscation class kotlin.Result { boolean isFailure-impl(java.lang.Object); java.lang.Object constructor-impl(java.lang.Object); java.lang.Object unbox-impl(); kotlin.Result$Companion Companion; }
 -keep,allowobfuscation class kotlin.Result$Companion
 -keep,allowobfuscation class kotlin.ResultKt { java.lang.Object createFailure(java.lang.Throwable); void throwOnFailure(java.lang.Object); }
 -keep,allowobfuscation class kotlin.TuplesKt { kotlin.Pair to(java.lang.Object,java.lang.Object); }
@@ -75,6 +79,7 @@
 -keep,allowobfuscation class kotlin.jvm.internal.Ref$ObjectRef { <init>(); }
 -keep,allowobfuscation class kotlin.jvm.internal.StringCompanionObject { kotlin.jvm.internal.StringCompanionObject INSTANCE; }
 -keep,allowobfuscation class kotlin.sequences.SequencesKt { java.util.List toList(kotlin.sequences.Sequence); kotlin.sequences.Sequence filter(kotlin.sequences.Sequence,kotlin.jvm.functions.Function1); kotlin.sequences.Sequence map(kotlin.sequences.Sequence,kotlin.jvm.functions.Function1); }
+-keep,allowobfuscation class kotlin.text.Regex { boolean matches(java.lang.CharSequence); }
 -keep,allowobfuscation class kotlin.text.StringsKt { boolean contains$default(java.lang.CharSequence,java.lang.CharSequence,boolean,int,java.lang.Object); byte[] encodeToByteArray(java.lang.String); java.lang.String concatToString(char[]); java.lang.String decodeToString$default(byte[],int,int,boolean,int,java.lang.Object); java.lang.String decodeToString(byte[]); java.util.List lines(java.lang.CharSequence); }
 -keep,allowobfuscation class kotlin.text.StringsKt__StringsJVMKt { boolean startsWith$default(java.lang.String,java.lang.String,boolean,int,java.lang.Object); java.lang.String replace$default(java.lang.String,java.lang.String,java.lang.String,boolean,int,java.lang.Object); }
 -keep,allowobfuscation class kotlin.time.Duration$Companion
@@ -93,3 +98,7 @@
 # Kotlin's own rules mark this -assumenosideeffects, so R8 strips it whenever it may optimise: kept as is. It is the
 # standard library's, not the app's, so the release loses nothing.
 -keep class kotlin.coroutines.jvm.internal.DebugProbesKt { void probeCoroutineSuspended(kotlin.coroutines.Continuation); }
+
+# Members a test overrides that R8 had removed from the app (empty hooks), so the mapping has no name for them: the
+# test APK overrides them by their source names, which are kept here as well.
+-keep class com.hazia.medicall.SafBackupTarget$Io { void landed(java.lang.String); void moved(java.lang.String,java.lang.String); }

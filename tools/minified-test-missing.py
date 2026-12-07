@@ -59,9 +59,14 @@ def dump(apk: Path) -> str:
 
 
 def parse(text: str):
-    classes, supers, members = set(), defaultdict(list), defaultdict(set)
-    cls, name, in_interfaces = None, None, False
+    classes, supers, members, statics = set(), defaultdict(list), defaultdict(set), set()
+    cls, name, in_interfaces, last = None, None, False, None
     for line in text.splitlines():
+        if (m := re.match(r"\s+access\s+:\s+0x\w+ \(([^)]*)\)", line)) and last:
+            if "STATIC" in m.group(1).split():
+                statics.add(last)  # R8 may make a kept-by-name method static (run 47836221160: BiometricGate)
+            last = None
+            continue
         if m := re.match(r"\s+Class descriptor\s+:\s+'(\S+)'", line):
             cls = m.group(1)
             classes.add(cls)
@@ -78,8 +83,9 @@ def parse(text: str):
             name = m.group(1)
         elif (m := re.match(r"\s+type\s+:\s+'(.+)'", line)) and cls and name:
             members[cls].add(name + ":" + m.group(1))
+            last = (cls, name + ":" + m.group(1))
             name = None
-    return classes, supers, members
+    return classes, supers, members, statics
 
 
 def main() -> int:
@@ -91,13 +97,21 @@ def main() -> int:
     classes = app[0] | test[0]
     supers = defaultdict(list)
     members = defaultdict(set)
+    statics = app[3] | {s for s in test[3] if s[0] not in app[0]}
     for part in (app, test):
         for k, v in part[1].items():
+            if part is test and k in app[0]:
+                continue  # a class in both APKs: the app's wins at run time (run 47836221160: kotlin.Pair)
             supers[k] += v
         for k, v in part[2].items():
+            if part is test and k in app[0]:
+                continue
             members[k] |= v
 
-    def has(cls, member):
+    def has(cls, member, static=None):
+        """[member] is on [cls] or what it inherits; with [static] given, as a static or an instance member."""
+        def found(c):
+            return member in members.get(c, ()) and (static is None or ((c, member) in statics) == static)
         # A constructor is never inherited: it must be on the class itself (run 47828022284: Kotlin's Lambda lost its
         # <init>(int), which the runner's lambdas call).
         if member.startswith("<init>:"):
@@ -108,14 +122,23 @@ def main() -> int:
             if c in seen:
                 continue
             seen.add(c)
-            if member in members.get(c, ()):
+            if found(c):
                 return True
             if c == "Ljava/lang/Object;":
                 if member.split(":")[0] in OBJECT_METHODS:
                     return True
                 continue
             if c not in classes:
-                return True  # inherited from another platform type (an Activity's, say): not ours to judge
+                # A platform type: its own API decides (run 47836221160: kotlin.Pair lost getSecond, and only
+                # implements Serializable, which has none).
+                api = platform(c)
+                if api is None:
+                    return True  # not in the platform jar either: not ours to judge
+                names, more = api
+                if member.split(":")[0] in names:
+                    return True
+                todo += more
+                continue
             todo += supers.get(c, [])
         return False
 
@@ -164,10 +187,13 @@ def main() -> int:
         for c in re.findall(r"L[A-Za-z0-9_/$]+;", line):
             if not c.startswith(FRAMEWORK) and c not in classes:
                 needed[java(c)]  # the class itself
+        # How the test reaches it: a static call or field, or an instance one (a constructor is neither here).
+        kind = re.search(r"\b(invoke-static|invoke-virtual|invoke-interface|invoke-super|sget|sput|iget|iput)", line)
+        static = None if not kind else kind.group(1) in ("invoke-static", "sget", "sput")
         for c, n, sig in re.findall(r"(L[^;\s]+;)\.([^:\s]+):(\S+)", line):
-            if c.startswith(FRAMEWORK):
-                continue
-            if c not in classes or not has(c, f"{n}:{sig}"):
+            if c.startswith(FRAMEWORK) or (c in test[0] and c not in app[0]):
+                continue  # the platform's, or a class only the test APK has: it resolves there
+            if c not in classes or not has(c, f"{n}:{sig}", None if n == "<init>" else static):
                 owner, rule = member_rule(c, n, sig)
                 needed[owner].add(rule)
 
@@ -175,6 +201,7 @@ def main() -> int:
     # exactly: run 47833675860 failed where R8 had swapped create's parameters, made Io.copy final, or made a method
     # static. Every such method the test's override no longer matches is kept as written.
     overridable = methods_by_class()
+    named = defaultdict(set)  # kept under their source names: members a test overrides that R8 had removed
     for t in test[0] - app[0]:
         for m in test[2].get(t, ()):
             n, sig = m.split(":", 1)
@@ -188,9 +215,16 @@ def main() -> int:
                     continue
                 seen.add(s)
                 if f"{n}:{sig}" not in members.get(s, ()):
-                    for ret, name, params in overridable.get(java(s), {}).get(n, ()):
-                        if len([p for p in params.split(",") if p]) == arity:
-                            needed[java(s)].add(f"{ret} {name}({params});")
+                    candidates = [(r, nm, ps) for r, nm, ps in overridable.get(java(s), {}).get(n, ())
+                                  if len([p for p in ps.split(",") if p]) == arity]
+                    for ret, name, params in candidates:
+                        needed[java(s)].add(f"{ret} {name}({params});")
+                    if not candidates and declared_in_source(java(s), n):
+                        # Removed from the app, so not in the mapping either: an empty hook the test overrides
+                        # (run 47836221160: SafBackupTarget.Io's landed and moved, which the crash tests count on).
+                        # The test's override keeps this name (the mapping had none to give it), so the name is kept too.
+                        _, rule = member_rule(s, n, sig)
+                        named[java(s)].add(rule)
                 todo += supers.get(s, [])
 
     # allowobfuscation only: R8 still renames these members and optimises everything else as in the release, but keeps
@@ -198,9 +232,54 @@ def main() -> int:
     for c in sorted(needed):
         body = " ".join(sorted(needed[c]))
         print(f"-keep,allowobfuscation class {c}" + (f" {{ {body} }}" if body else ""))
-    if not needed:
+    for c in sorted(named):
+        print(f"-keep class {c} {{ {' '.join(sorted(named[c]))} }}")
+    if not needed and not named:
         print("nothing missing: every class and member the test APK calls is in one of the two APKs")
-    return 1 if needed else 0
+    return 1 if needed or named else 0
+
+
+SOURCES = [ROOT / d for d in ("android/src/main", "data/src", "core/src", "ui/src")]
+_SOURCE_TEXT: list = []
+
+
+def declared_in_source(cls: str, method: str) -> bool:
+    """Our class [cls] (by its original name) declares [method] in a main source file: a file that declares the class
+    by its simple name and a `fun` of that name. Library classes are never ours."""
+    if not cls.startswith("com.hazia."):
+        return False
+    if not _SOURCE_TEXT:
+        for root in SOURCES:
+            for path in root.rglob("*.kt"):
+                if "Test" not in path.parts[-2] and "test" not in str(path.relative_to(ROOT)).lower().split("/")[2:3]:
+                    _SOURCE_TEXT.append(path.read_text(encoding="utf-8", errors="replace"))
+    simple = cls.rsplit(".", 1)[-1].rsplit("$", 1)[-1]
+    fun = re.compile(r"\bfun\s+(?:<[^>]*>\s*)?" + re.escape(method) + r"\s*\(")
+    return any(re.search(r"\b(class|interface|object)\s+" + re.escape(simple) + r"\b", t) and fun.search(t)
+               for t in _SOURCE_TEXT)
+
+
+_PLATFORM: dict = {}
+
+
+def platform(desc: str):
+    """A platform type's public and protected member names and its supertypes, from the compile SDK's android.jar
+    (javap), or None when the jar has no such type."""
+    if desc in _PLATFORM:
+        return _PLATFORM[desc]
+    jars = sorted((sdk() / "platforms").glob("android-*/android.jar"))
+    result = None
+    if jars:
+        name = desc[1:-1].replace("/", ".")
+        out = subprocess.run(["javap", "-protected", "-cp", str(jars[-1]), name], capture_output=True, text=True)
+        if out.returncode == 0:
+            text = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", out.stdout))  # generics, two levels deep
+            head = next((l for l in text.splitlines() if re.search(r"\b(class|interface)\b", l)), "")
+            supers = re.findall(r"[\w.$]+", " ".join(re.findall(r"(?:extends|implements)\s+([\w.$, ]+)", head)))
+            names = set(re.findall(r"\s([A-Za-z_$][\w$]*)\(", text)) | set(re.findall(r"\s([A-Za-z_$][\w$]*);\s*$", text, re.M))
+            result = (names, ["L" + s.replace(".", "/") + ";" for s in supers])
+    _PLATFORM[desc] = result
+    return result
 
 
 OBJECT_METHODS = {"equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait", "clone", "finalize"}
