@@ -59,14 +59,21 @@ def dump(apk: Path) -> str:
 
 
 def parse(text: str):
-    classes, supers, members = set(), {}, defaultdict(set)
-    cls, name = None, None
+    classes, supers, members = set(), defaultdict(list), defaultdict(set)
+    cls, name, in_interfaces = None, None, False
     for line in text.splitlines():
         if m := re.match(r"\s+Class descriptor\s+:\s+'(\S+)'", line):
             cls = m.group(1)
             classes.add(cls)
+            in_interfaces = False
         elif (m := re.match(r"\s+Superclass\s+:\s+'(\S+)'", line)) and cls:
-            supers[cls] = m.group(1)
+            supers[cls].append(m.group(1))
+        elif re.match(r"\s+Interfaces\s+-", line):
+            in_interfaces = True
+        elif in_interfaces and (m := re.match(r"\s+#\d+\s+:\s+'(\S+)'", line)) and cls:
+            supers[cls].append(m.group(1))  # a method may be declared on an interface it extends or implements
+        elif re.match(r"\s+(Static|Instance) fields", line):
+            in_interfaces = False
         elif m := re.match(r"\s+name\s+:\s+'(.+)'", line):
             name = m.group(1)
         elif (m := re.match(r"\s+type\s+:\s+'(.+)'", line)) and cls and name:
@@ -82,39 +89,129 @@ def main() -> int:
     test_text = dump(TEST)
     app, test = parse(dump(APP)), parse(test_text)
     classes = app[0] | test[0]
-    supers = {**app[1], **test[1]}
+    supers = defaultdict(list)
     members = defaultdict(set)
-    for part in (app[2], test[2]):
-        for k, v in part.items():
+    for part in (app, test):
+        for k, v in part[1].items():
+            supers[k] += v
+        for k, v in part[2].items():
             members[k] |= v
 
     def has(cls, member):
-        for _ in range(30):
-            if member in members.get(cls, ()) or cls not in classes:
-                return True  # found, or inherited from the platform
-            cls = supers.get(cls)
-            if not cls:
-                return False
+        # A constructor is never inherited: it must be on the class itself (run 47828022284: Kotlin's Lambda lost its
+        # <init>(int), which the runner's lambdas call).
+        if member.startswith("<init>:"):
+            return member in members.get(cls, ())
+        seen, todo = set(), [cls]
+        while todo:
+            c = todo.pop()
+            if c in seen:
+                continue
+            seen.add(c)
+            if member in members.get(c, ()):
+                return True
+            if c == "Ljava/lang/Object;":
+                if member.split(":")[0] in OBJECT_METHODS:
+                    return True
+                continue
+            if c not in classes:
+                return True  # inherited from another platform type (an Activity's, say): not ours to judge
+            todo += supers.get(c, [])
         return False
 
-    missing_classes, missing_members = set(), set()
+    original = mapping()
+
+    def java(desc: str) -> str:
+        """A dex type descriptor as ProGuard writes it, obfuscated names mapped back."""
+        dims = len(desc) - len(desc.lstrip("["))
+        d = desc[dims:]
+        base = PRIMITIVES.get(d) or original.get(d, d[1:-1].replace("/", "."))
+        return base + "[]" * dims
+
+    renamed = member_names()
+
+    def member_rule(desc: str, name: str, sig: str) -> tuple[str, str]:
+        """The class that declares [name] as the test APK calls it on [desc], and the member as the source names it: R8's
+        name for a renamed member is looked up on the class and then on its supertypes, where it may be declared
+        (run 47828022284: Room's Transactor calls PooledConnection.usePrepared, renamed d)."""
+        params = None
+        if sig.startswith("("):
+            args, ret = re.fullmatch(r"\((.*)\)(.+)", sig).groups()
+            params = ",".join(java(a) for a in re.findall(r"\[*(?:L[^;]+;|[VZBCSIJFD])", args))
+        owner, source_name = java(desc), name
+        if name != "<init>":
+            seen, todo = set(), [desc]
+            while todo:
+                d = todo.pop(0)
+                if d in seen:
+                    continue
+                seen.add(d)
+                if (java(d), name, params) in renamed:
+                    owner, source_name = java(d), renamed[(java(d), name, params)]
+                    break
+                todo += supers.get(d, [])
+        if params is None:
+            return owner, f"{java(sig)} {source_name};"
+        if name == "<init>":
+            return owner, f"<init>({params});"
+        return owner, f"{java(ret)} {source_name}({params});"
+
+    # Per class (by its original name): the members the test APK calls that are not in the app.
+    needed = defaultdict(set)
     for line in test_text.splitlines():
         if not any(op in line for op in ("invoke-", "get", "put", "const-class", "new-instance", "check-cast", "instance-of")):
             continue
         for c in re.findall(r"L[A-Za-z0-9_/$]+;", line):
             if not c.startswith(FRAMEWORK) and c not in classes:
-                missing_classes.add(c)
+                needed[java(c)]  # the class itself
         for c, n, sig in re.findall(r"(L[^;\s]+;)\.([^:\s]+):(\S+)", line):
-            if c in classes and not c.startswith(FRAMEWORK) and not has(c, f"{n}:{sig}"):
-                missing_members.add(f"{c}.{n}:{sig}")
+            if c.startswith(FRAMEWORK):
+                continue
+            if c not in classes or not has(c, f"{n}:{sig}"):
+                owner, rule = member_rule(c, n, sig)
+                needed[owner].add(rule)
 
-    for c in sorted(missing_classes):
-        print("-keep class %s { *; }" % c[1:-1].replace("/", "."))
-    for m in sorted(missing_members):
-        print("# member missing:", m)
-    if not missing_classes and not missing_members:
+    # allowobfuscation and allowoptimization: R8 still renames and optimises the class and those members as in the
+    # release; they are only kept, and AGP maps the test APK onto the new names.
+    for c in sorted(needed):
+        body = " ".join(sorted(needed[c]))
+        print(f"-keep,allowobfuscation,allowoptimization class {c}" + (f" {{ {body} }}" if body else ""))
+    if not needed:
         print("nothing missing: every class and member the test APK calls is in one of the two APKs")
-    return 1 if missing_classes or missing_members else 0
+    return 1 if needed else 0
+
+
+OBJECT_METHODS = {"equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait", "clone", "finalize"}
+
+PRIMITIVES = {"V": "void", "Z": "boolean", "B": "byte", "C": "char", "S": "short", "I": "int", "J": "long", "F": "float", "D": "double"}
+
+
+MAPPING = ROOT / "android/build/outputs/mapping/minifiedTest/mapping.txt"
+
+
+def mapping() -> dict:
+    """The minified app's class names, obfuscated descriptor to original name (R8's mapping.txt)."""
+    names = {}
+    if MAPPING.exists():
+        for line in MAPPING.read_text(encoding="utf-8", errors="replace").splitlines():
+            if m := re.match(r"^(\S+) -> (\S+):$", line):
+                names["L" + m.group(2).replace(".", "/") + ";"] = m.group(1)
+    return names
+
+
+def member_names() -> dict:
+    """R8's member renames: (original class, obfuscated name, original parameter list or None for a field) to the
+    original name. A keep rule names members as the source does."""
+    names, cls = {}, None
+    if MAPPING.exists():
+        for line in MAPPING.read_text(encoding="utf-8", errors="replace").splitlines():
+            if m := re.match(r"^(\S+) -> (\S+):$", line):
+                cls = m.group(1)
+            elif cls and (m := re.match(r"^\s+(?:\d+:\d+:)?\S+ ([^\s(]+)\(([^)]*)\)(?::\d+(?::\d+)?)? -> (\S+)$", line)):
+                names[(cls, m.group(3), m.group(2))] = m.group(1).rsplit(".", 1)[-1]
+            elif cls and (m := re.match(r"^\s+\S+ (\S+) -> (\S+)$", line)):
+                names[(cls, m.group(2), None)] = m.group(1)
+    return names
 
 
 if __name__ == "__main__":
