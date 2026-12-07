@@ -42,6 +42,11 @@ jobs:
       - name: Instrumented tests compile
         run: ./gradlew :android:compileDebugAndroidTestSources
 
+      # The release as it ships: lint over its variant, and the build with R8 and resource shrinking. It is built
+      # unsigned here (the release key is the owner's and never in CI): -x validateSigningRelease.
+      - name: Release build
+        run: ./gradlew :android:lintRelease :android:assembleRelease -x validateSigningRelease
+
       # speccheck exits 2 on BLOCK, 1 on ASK (a question for the owner), 0 otherwise: only BLOCK fails.
       - name: speccheck
         run: python3 tools/speccheck.py SPEC.md || [ $? -eq 1 ]

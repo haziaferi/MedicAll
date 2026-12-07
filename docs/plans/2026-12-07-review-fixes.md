@@ -45,23 +45,48 @@ walk means reinstalling only invented data, once.
 - README "How to build a release".
 
 **Steps:**
-- [ ] Add a debug build type with `applicationIdSuffix = ".debug"` and `versionNameSuffix = "-debug"`.
-- [ ] Add a release build type with minify, shrinkResources and the optimize ProGuard file, signed from Gradle
+- [x] Add a debug build type with `applicationIdSuffix = ".debug"` and `versionNameSuffix = "-debug"`.
+- [x] Add a release build type with minify, shrinkResources and the optimize ProGuard file, signed from Gradle
   properties (`medicall.storeFile`, `medicall.storePassword`, `medicall.keyAlias`, `medicall.keyPassword`). They live in
   `~/.gradle/gradle.properties` or CI secrets, never the repo (R06).
   - **Owner step:** the owner creates the release keystore and its passwords and backs them up. No agent handles them.
-  - Without those properties, `assembleRelease` fails at signing with a clear message.
-- [ ] Add a `minifiedTest` build type (`initWith(release)`, signed with the debug key) as `testBuildType`.
-- [ ] Run the instrumented suite on it, and an R22 backup and restore. Add a keep rule only for a class a run shows R8
-  broke, for example the patched Commons Compress classes in `data/src/jvmCommon/java/org/apache/...`.
-- [ ] Gate:
+  - Without those properties, `assembleRelease` fails at `validateSigningRelease`, naming the missing ones.
+- [x] ~~Add a `minifiedTest` build type (`initWith(release)`, signed with the debug key) as `testBuildType`.~~
+- [x] ~~Run the instrumented suite on it, and an R22 backup and restore. Add a keep rule only for a class a run shows R8
+  broke, for example the patched Commons Compress classes in `data/src/jvmCommon/java/org/apache/...`.~~
+- [x] **Changed (owner, 2026-12-07: "Split the checks"):** the instrumented suite stays on the debug build, and the shrunk
+  release gets a smoke check of its own.
+  - **Why:** a test APK can't run against a shrunk app. The test APK leaves out what the app ships, and R8 rewrites that
+    shared code for the app alone, Kotlin's runtime included. #31's runs showed it four ways:
+    - the runner crashed on removed classes (`androidx.tracing.Trace`, Kotlin's `Lambda.<init>(int)`);
+    - coroutine lambdas in the test APK no longer overrode `create`, whose parameters R8 had swapped;
+    - methods were made static or final under the tests;
+    - fields changed type.
+
+    Keep rules made the tests run, but each fix exposed more, and the rules froze the very code the build was meant to
+    test.
+  - `minifiedTest` is the release exactly as R8 leaves it, signed with the debug key and with no test code, under a
+    package of its own (`com.hazia.medicall.minified`) so it never takes the release's id on a phone.
+    `instrumented.yml` installs it on the API 30 and 36 emulators, launches `MainActivity` (`am start -W`), and passes
+    only if first run shows, the process is alive, and the log has no FATAL EXCEPTION (`tools/ci-smoke-release.sh`).
+  - R22 runs in the suite (`BackupRestoreTest`), on the debug build.
+  - **Open gap:** nothing yet checks the shrunk release past first run: its database, a backup, a restore and the
+    sync folder. The smoke check stops at first run, and the walk phones run the debug build. It stays open until the
+    release walk step below is done.
+- [x] Gate:
   - add `:android:lintRelease`;
   - add `:android:assembleRelease -x validateSigningRelease`, which builds the release without signing it.
-- [ ] Run `./gradlew updateDaemonJvm --jvm-version=21`.
-- [ ] Make `ManifestTest` check that the debug package has the `.debug` suffix and that the release manifest is not
+- [x] Pin the Gradle daemon to JDK 21: `gradle/gradle-daemon-jvm.properties` with `toolchainVersion=21`, written by
+  hand, because `updateDaemonJvm` in Gradle 9.7 needs a toolchain download repository (the foojay plugin) that this
+  build does not use.
+- [x] Make `ManifestTest` check that the debug package has the `.debug` suffix and that the release manifest is not
   debuggable.
 - [ ] Walk set-up: uninstall `com.hazia.medicall` on the three phones (invented data only), then install the
-  `.debug` build. Update `docs/walks/2026-phase-2.md` to match.
+  `.debug` build. Create `docs/walks/2026-phase-2.md` with that set-up.
+- [ ] Release walk step, once the owner's release key exists: on one phone, install the signed release
+  (`com.hazia.medicall`), go through first run with invented data, back up to a folder, and restore that backup on a
+  second phone running the same release. This closes the open gap above; a class R8 is shown to break gets a keep
+  rule in `android/proguard-rules.pro`, with that walk named beside it.
 
 ## PR 2: The walk blockers in the screens
 

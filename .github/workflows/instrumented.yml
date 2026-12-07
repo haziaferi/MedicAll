@@ -16,6 +16,8 @@ on:
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/instrumented.yml"
+      - "tools/ci-connected.sh"
+      - "tools/ci-smoke-release.sh"
   push:
     branches: [main]
     paths: *code
@@ -58,10 +60,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Build both APKs before the emulator starts, so its boot timeout is not spent compiling.
-      - name: Build the app and test APKs
-        run: ./gradlew :android:assembleDebug :android:assembleDebugAndroidTest
+      # Build every APK before the emulator starts, so its boot timeout is not spent compiling: the debug build and
+      # its tests for the suite, and minifiedTest (the release as R8 leaves it, debug-signed) for the smoke check.
+      - name: Build the APKs
+        id: build
+        run: ./gradlew :android:assembleDebug :android:assembleDebugAndroidTest :android:assembleMinifiedTest
 
+      # The suite runs on the debug build. A test APK cannot run against a shrunk app: R8 rewrites the Kotlin runtime
+      # code they would share (plan 2026-12-07, PR 1).
       - name: Instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -70,7 +76,19 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ./gradlew :android:connectedDebugAndroidTest
+          script: bash tools/ci-connected.sh
+
+      # The shrunk release itself, with no test code: installed, launched to first run, and watched for a crash.
+      - name: Smoke check of the shrunk release
+        if: always() && steps.build.outcome == 'success'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tools/ci-smoke-release.sh
 
       - name: Keep the test reports
         if: failure()

@@ -1,5 +1,6 @@
 package com.hazia.medicall
 
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
@@ -91,7 +92,11 @@ class StubDocumentsProvider : DocumentsProvider() {
     }
 
     companion object {
-        const val AUTHORITY = "com.hazia.medicall.stubdocs"
+        /**
+         * The provider's authority in the build that [context] belongs to: `<package>.stubdocs`, as the manifest
+         * declares it (`${applicationId}.stubdocs`): the debug build's, `com.hazia.medicall.debug.stubdocs`.
+         */
+        fun authority(context: Context): String = "${context.packageName}.stubdocs"
 
         @Volatile var revoked = false
 
