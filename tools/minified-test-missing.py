@@ -171,11 +171,33 @@ def main() -> int:
                 owner, rule = member_rule(c, n, sig)
                 needed[owner].add(rule)
 
-    # allowobfuscation and allowoptimization: R8 still renames and optimises the class and those members as in the
-    # release; they are only kept, and AGP maps the test APK onto the new names.
+    # A test class that overrides an app or library method (a coroutine lambda's create, a fake's copy) must match it
+    # exactly: run 47833675860 failed where R8 had swapped create's parameters, made Io.copy final, or made a method
+    # static. Every such method the test's override no longer matches is kept as written.
+    overridable = methods_by_class()
+    for t in test[0] - app[0]:
+        for m in test[2].get(t, ()):
+            n, sig = m.split(":", 1)
+            if not sig.startswith("(") or n in ("<init>", "<clinit>"):
+                continue
+            arity = len(re.findall(r"\[*(?:L[^;]+;|[VZBCSIJFD])", sig[1:sig.index(")")]))
+            seen, todo = set(), list(supers.get(t, []))
+            while todo:
+                s = todo.pop()
+                if s in seen or s.startswith(FRAMEWORK) or s not in app[0]:
+                    continue
+                seen.add(s)
+                if f"{n}:{sig}" not in members.get(s, ()):
+                    for ret, name, params in overridable.get(java(s), {}).get(n, ()):
+                        if len([p for p in params.split(",") if p]) == arity:
+                            needed[java(s)].add(f"{ret} {name}({params});")
+                todo += supers.get(s, [])
+
+    # allowobfuscation only: R8 still renames these members and optimises everything else as in the release, but keeps
+    # each member's shape (its parameters, static or virtual, open or final), which the test APK is built against.
     for c in sorted(needed):
         body = " ".join(sorted(needed[c]))
-        print(f"-keep,allowobfuscation,allowoptimization class {c}" + (f" {{ {body} }}" if body else ""))
+        print(f"-keep,allowobfuscation class {c}" + (f" {{ {body} }}" if body else ""))
     if not needed:
         print("nothing missing: every class and member the test APK calls is in one of the two APKs")
     return 1 if needed else 0
@@ -207,11 +229,23 @@ def member_names() -> dict:
         for line in MAPPING.read_text(encoding="utf-8", errors="replace").splitlines():
             if m := re.match(r"^(\S+) -> (\S+):$", line):
                 cls = m.group(1)
-            elif cls and (m := re.match(r"^\s+(?:\d+:\d+:)?\S+ ([^\s(]+)\(([^)]*)\)(?::\d+(?::\d+)?)? -> (\S+)$", line)):
-                names[(cls, m.group(3), m.group(2))] = m.group(1).rsplit(".", 1)[-1]
-            elif cls and (m := re.match(r"^\s+\S+ (\S+) -> (\S+)$", line)):
+            elif cls and (m := re.match(r"^\s+(?:\d+:\d+:)?\S+ ([^\s(.]+)\(([^)]*)\)(?::\d+(?::\d+)?)? -> (\S+)$", line)):
+                names[(cls, m.group(3), m.group(2))] = m.group(1)  # a dotted name is a frame inlined from elsewhere
+            elif cls and (m := re.match(r"^\s+\S+ ([^\s(.]+) -> (\S+)$", line)):
                 names[(cls, m.group(2), None)] = m.group(1)
     return names
+
+
+def methods_by_class() -> dict:
+    """R8's methods per original class: obfuscated name to [(return type, original name, original parameters)]."""
+    out, cls = defaultdict(lambda: defaultdict(set)), None
+    if MAPPING.exists():
+        for line in MAPPING.read_text(encoding="utf-8", errors="replace").splitlines():
+            if m := re.match(r"^(\S+) -> (\S+):$", line):
+                cls = m.group(1)
+            elif cls and (m := re.match(r"^\s+(?:\d+:\d+:)?(\S+) ([^\s(.]+)\(([^)]*)\)(?::\d+(?::\d+)?)? -> (\S+)$", line)):
+                out[cls][m.group(4)].add((m.group(1), m.group(2), m.group(3)))
+    return out
 
 
 if __name__ == "__main__":
