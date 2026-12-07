@@ -38,10 +38,9 @@ jobs:
       - name: Unit tests
         run: ./gradlew :core:desktopTest :data:desktopTest :ui:desktopTest :android:testDebugUnitTest
 
-      # Compile only: running them needs an emulator, which instrumented.yml provides for the database suite. They
-      # belong to the minifiedTest build (the release's code as R8 leaves it), the testBuildType.
+      # Compile only: running them needs an emulator, which instrumented.yml provides for the database suite.
       - name: Instrumented tests compile
-        run: ./gradlew :android:compileMinifiedTestAndroidTestSources
+        run: ./gradlew :android:compileDebugAndroidTestSources
 
       # The release as it ships: lint over its variant, and the build with R8 and resource shrinking. It is built
       # unsigned here (the release key is the owner's and never in CI): -x validateSigningRelease.

@@ -12,7 +12,7 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * A documents provider for the instrumented tests of [SafSyncFolder] and [SafBackupTarget] (the debug and minifiedTest builds
+ * A documents provider for the instrumented tests of [SafSyncFolder] and [SafBackupTarget] (debug builds
  * only). Document ids are paths under `files/saf-stub/`; a test makes a directory there and opens it as a
  * tree. It lists no roots, so the system picker never shows it. Setting [revoked] makes every call fail as
  * a revoked grant does, with a [SecurityException]; setting [renameUnsupported] makes renames fail as on a
@@ -94,8 +94,7 @@ class StubDocumentsProvider : DocumentsProvider() {
     companion object {
         /**
          * The provider's authority in the build that [context] belongs to: `<package>.stubdocs`, as the manifest
-         * declares it (`${applicationId}.stubdocs`), so the debug build (`.debug`) and the minified test build each
-         * have their own.
+         * declares it (`${applicationId}.stubdocs`): the debug build's, `com.hazia.medicall.debug.stubdocs`.
          */
         fun authority(context: Context): String = "${context.packageName}.stubdocs"
 

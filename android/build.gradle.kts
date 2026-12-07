@@ -57,18 +57,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else null
         }
-        // The release's code as R8 leaves it, signed with the debug key, for the instrumented tests: they run on what
-        // ships, not on the debug build.
+        // The release exactly as R8 leaves it, signed with the debug key so CI can install it without the owner's key:
+        // instrumented.yml's smoke check installs and launches it on the emulators. No test code is in it or runs
+        // against it: R8 rewrites the Kotlin runtime code a test APK would share, so a test APK cannot run against a
+        // shrunk app (plan 2026-12-07, PR 1). The instrumented suite runs on the debug build.
         create("minifiedTest") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
-            testProguardFiles("proguard-test-rules.pro")
-            // What the tests call that the app itself never uses as a class (found by comparing the APKs: the file says how).
-            proguardFile("proguard-minifiedtest-rules.pro")
         }
     }
-    testBuildType = "minifiedTest"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -81,9 +79,6 @@ android {
 
     // The exported schemas, so an instrumented test can build a file exactly as an older version left it.
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("data/schemas"))
-    // What the instrumented tests need inside the app (the stub documents provider, the wake activity): in the debug
-    // build and in the minified one they run on, never in a release.
-    for (name in listOf("debug", "minifiedTest")) sourceSets.getByName(name).kotlin.srcDir("src/testHooks/kotlin")
 }
 
 // Without the release key, AGP has no signing step for the release (it would build an unsigned APK without a word), so
@@ -102,16 +97,6 @@ if (!hasReleaseKey) {
     }
     tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" || it.name == "packageRelease" }
         .configureEach { dependsOn(noKey) }
-}
-
-// AGP 9 makes unit tests only for testBuildType. The Robolectric tests belong to the debug build (its package, its test
-// application), and the instrumented ones to minifiedTest: so debug's unit tests are switched on and minifiedTest's off.
-androidComponents {
-    beforeVariants { variant ->
-        (variant as? com.android.build.api.variant.HasHostTestsBuilder)
-            ?.hostTests?.get(com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE)
-            ?.enable = variant.buildType == "debug"
-    }
 }
 
 // ManifestTest checks the release's merged manifest (not debuggable, the release package, no test components), which

@@ -16,9 +16,9 @@ import java.io.File
 import java.util.UUID
 
 /**
- * A backup written to a Storage Access Framework folder and restored on a second device (SPEC:R22), on the build the
- * instrumented tests run on: the release's code as R8 leaves it (minifiedTest). The archive's patched Commons Compress
- * classes and the record encoding are what R8 could break. Invented names and data only.
+ * A backup written to a Storage Access Framework folder and restored on a second device (SPEC:R22), on a phone or an
+ * emulator: the archive (patched Commons Compress), the record encoding and the folder grant together. Invented names
+ * and data only.
  */
 @RunWith(AndroidJUnit4::class)
 class BackupRestoreTest {

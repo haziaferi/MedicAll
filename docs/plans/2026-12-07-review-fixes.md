@@ -51,9 +51,25 @@ walk means reinstalling only invented data, once.
   `~/.gradle/gradle.properties` or CI secrets, never the repo (R06).
   - **Owner step:** the owner creates the release keystore and its passwords and backs them up. No agent handles them.
   - Without those properties, `assembleRelease` fails at signing with a clear message.
-- [ ] Add a `minifiedTest` build type (`initWith(release)`, signed with the debug key) as `testBuildType`.
-- [ ] Run the instrumented suite on it, and an R22 backup and restore. Add a keep rule only for a class a run shows R8
-  broke, for example the patched Commons Compress classes in `data/src/jvmCommon/java/org/apache/...`.
+- [x] ~~Add a `minifiedTest` build type (`initWith(release)`, signed with the debug key) as `testBuildType`.~~
+- [x] ~~Run the instrumented suite on it, and an R22 backup and restore. Add a keep rule only for a class a run shows R8
+  broke, for example the patched Commons Compress classes in `data/src/jvmCommon/java/org/apache/...`.~~
+- [x] **Changed (owner, 2026-12-07: "Split the checks"):** the instrumented suite stays on the debug build, and the shrunk
+  release gets a smoke check of its own.
+  - **Why:** a test APK can't run against a shrunk app. The test APK leaves out what the app ships, and R8 rewrites that
+    shared code for the app alone, Kotlin's runtime included. #31's runs showed it four ways:
+    - the runner crashed on removed classes (`androidx.tracing.Trace`, Kotlin's `Lambda.<init>(int)`);
+    - coroutine lambdas in the test APK no longer overrode `create`, whose parameters R8 had swapped;
+    - methods were made static or final under the tests;
+    - fields changed type.
+
+    Keep rules made the tests run, but each fix exposed more, and the rules froze the very code the build was meant to
+    test.
+  - `minifiedTest` is the release exactly as R8 leaves it, signed with the debug key and with no test code.
+    `instrumented.yml` installs it on the API 30 and 36 emulators, launches `MainActivity` (`am start -W`), and passes
+    only if first run shows, the process is alive, and the log has no FATAL EXCEPTION (`tools/ci-smoke-release.sh`).
+  - R22 runs in the suite (`BackupRestoreTest`), on the debug build. A restore on the shrunk release needs a way to
+    drive the app without test code: left for the phase walk, where restoring a backup is a step.
 - [ ] Gate:
   - add `:android:lintRelease`;
   - add `:android:assembleRelease -x validateSigningRelease`, which builds the release without signing it.
