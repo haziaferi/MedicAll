@@ -9,7 +9,7 @@ before the phase 2 walk (plan 2026-12-02, Task 8) records results.
 - `03-android.md`, cited as **A-**;
 - `04-android-audit.md`, cited as **B-** (its own check ids).
 
-No finding was CRITICAL. The two HIGH ones are B-REL-001 (every build is debuggable) and D-H1 (attachments in memory).
+No finding was CRITICAL. The HIGH one is D-H1 (attachments in memory); B-REL-001 (every build is debuggable) is MEDIUM by the owner's answer below.
 
 **How it runs:**
 - One agent at a time across the whole session family, one PR at a time, in the order below. Each PR rebases onto the
@@ -19,10 +19,8 @@ No finding was CRITICAL. The two HIGH ones are B-REL-001 (every build is debugga
   before each push. Each PR is a squash PR, reviewed before merging, and the owner says when to merge.
 - Layout-pass choices stay provisional. A visual point that blocks nothing goes to the 2b plan's Refinement list.
 
-**Open question for the owner** (answer before PR 1 merges): will a debug build ever hold real records before a release
-build exists?
-- **Yes, or not sure:** B-REL-001 stays HIGH, and phones with real records get release builds only.
-- **No:** it drops to MEDIUM. PR 1 is the same either way.
+**Owner answer (2026-12-07):** debug builds only ever hold invented walk and test data, never real records. So
+B-REL-001 is MEDIUM. PR 1 is unchanged, and a phone holding real records gets a release build only.
 
 ## PR 1: Release build and a separate debug package (before the walk)
 
