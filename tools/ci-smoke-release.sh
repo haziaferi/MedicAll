@@ -21,14 +21,28 @@ logcat=$!
 adb shell am start -W -n "$pkg/$activity" > "$out/am-start.txt" 2>&1
 cat "$out/am-start.txt"
 
-# First run, drawn once the device is built on its background thread: up to 30 seconds.
+# First run, drawn once the device is built on its background thread (key store, sealed settings file). On a freshly
+# booted API 36 emulator that build was still running after 70 s, twice (#32, run 47877757442), with no error logged:
+# the wait is up to 120 s and the time taken is printed, so a slow build is measured, not guessed at.
 seen=0
-for _ in $(seq 1 15); do
+start=$(date +%s)
+while [ $(( $(date +%s) - start )) -lt 120 ]; do
   sleep 2
   adb shell uiautomator dump /sdcard/smoke-window.xml > /dev/null 2>&1 && adb shell cat /sdcard/smoke-window.xml > "$out/window.xml" 2>/dev/null
   if grep -q "$title" "$out/window.xml" 2>/dev/null; then seen=1; break; fi
 done
+echo "First run showed: $([ "$seen" -eq 1 ] && echo yes || echo no), after $(( $(date +%s) - start )) s"
 pid=$(adb shell pidof "$pkg" | tr -d '\r')
+if [ "$seen" -ne 1 ]; then
+  # What the window held when the wait gave up, and where every thread of the app stood (google_apis images allow root).
+  echo "On screen: $(grep -oE '(text|content-desc)="[^"]+"' "$out/window.xml" 2>/dev/null | tr '\n' ' ')"
+  if [ -n "$pid" ]; then
+    adb root > /dev/null 2>&1; sleep 3
+    adb shell debuggerd -j "$pid" > "$out/stacks.txt" 2>&1
+    echo "The app's main and device-building threads (all threads in smoke/stacks.txt):"
+    grep -E '^"|^  at ' "$out/stacks.txt" | grep -B1 -A12 -E '^"(main|DefaultDispatcher)' | head -80
+  fi
+fi
 sleep 2
 kill "$logcat" 2>/dev/null || true
 
