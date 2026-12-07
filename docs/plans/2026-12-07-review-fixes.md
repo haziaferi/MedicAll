@@ -1,0 +1,169 @@
+# MedicAll: fixes from the 2026-12-07 review of main, plan
+
+**Goal:** fix what the review of `main` at f91e903 found, one PR per area, in merge order. The walk-blocking fixes land
+before the phase 2 walk (plan 2026-12-02, Task 8) records results.
+
+**Source:** four read-only reports in `docs/reviews/2026-12-07/`:
+- `01-core-data.md`, whose findings are cited here as **D-**;
+- `02-ui.md`, cited as **U-**;
+- `03-android.md`, cited as **A-**;
+- `04-android-audit.md`, cited as **B-** (its own check ids).
+
+No finding was CRITICAL. The HIGH one is D-H1 (attachments in memory); B-REL-001 (every build is debuggable) is MEDIUM by the owner's answer below.
+
+**How it runs:**
+- One agent at a time across the whole session family, one PR at a time, in the order below. Each PR rebases onto the
+  merged one before it.
+- Builds use `./gradlew --max-workers=2`, one at a time, and never `./gradlew --stop`.
+- Each PR is test-first where behaviour changes: the test is seen failing, then the fix makes it pass. The Gate passes
+  before each push. Each PR is a squash PR, reviewed before merging, and the owner says when to merge.
+- Layout-pass choices stay provisional. A visual point that blocks nothing goes to the 2b plan's Refinement list.
+
+**Owner answer (2026-12-07):** debug builds only ever hold invented walk and test data, never real records. So
+B-REL-001 is MEDIUM. PR 1 is unchanged, and a phone holding real records gets a release build only.
+
+## PR 1: Release build and a separate debug package (before the walk)
+
+**Why first:** giving debug a package suffix changes the package installed on the three walk phones. Doing it before the
+walk means reinstalling only invented data, once.
+
+**Findings:**
+- B-REL-001, a debuggable-only build;
+- B-BUILD-004, no signing config;
+- B-BUILD-R02, one applicationId for debug and release;
+- B-BUILD-001/002/003, R8 and resource shrinking off, no `proguard-rules.pro`;
+- B-CI-001, no release variant in CI;
+- B-BUILD-014, the daemon JDK not pinned.
+
+**Files:**
+- `android/build.gradle.kts`;
+- a new `android/proguard-rules.pro`, empty apart from a comment;
+- `android/src/debug/AndroidManifest.xml`, with the stub provider's authority set to `${applicationId}.stubdocs`;
+- `StubDocumentsProvider.kt`, deriving its authority from the package name;
+- `.github/workflows/gate.yml`;
+- a new `gradle/gradle-daemon-jvm.properties`;
+- README "How to build a release".
+
+**Steps:**
+- [ ] Add a debug build type with `applicationIdSuffix = ".debug"` and `versionNameSuffix = "-debug"`.
+- [ ] Add a release build type with minify, shrinkResources and the optimize ProGuard file, signed from Gradle
+  properties (`medicall.storeFile`, `medicall.storePassword`, `medicall.keyAlias`, `medicall.keyPassword`). They live in
+  `~/.gradle/gradle.properties` or CI secrets, never the repo (R06).
+  - **Owner step:** the owner creates the release keystore and its passwords and backs them up. No agent handles them.
+  - Without those properties, `assembleRelease` fails at signing with a clear message.
+- [ ] Add a `minifiedTest` build type (`initWith(release)`, signed with the debug key) as `testBuildType`.
+- [ ] Run the instrumented suite on it, and an R22 backup and restore. Add a keep rule only for a class a run shows R8
+  broke, for example the patched Commons Compress classes in `data/src/jvmCommon/java/org/apache/...`.
+- [ ] Gate:
+  - add `:android:lintRelease`;
+  - add `:android:assembleRelease -x validateSigningRelease`, which builds the release without signing it.
+- [ ] Run `./gradlew updateDaemonJvm --jvm-version=21`.
+- [ ] Make `ManifestTest` check that the debug package has the `.debug` suffix and that the release manifest is not
+  debuggable.
+- [ ] Walk set-up: uninstall `com.hazia.medicall` on the three phones (invented data only), then install the
+  `.debug` build. Update `docs/walks/2026-phase-2.md` to match.
+
+## PR 2: The walk blockers in the screens
+
+**Findings:**
+- **U-M2:** "Choose folder again" goes to Join, which the device refuses for a folder it already has. This also covers
+  the owner's #24 ruling ("Fix all before merge", H-A: a `regrantFolder` that restores the same entry), which is
+  missing from main.
+- **U-M1:** a join that finishes after the person left Join pops an unrelated screen.
+- **U-M3:** a failed first-run resume falls back to the purpose step, can't finish, and shows no message.
+- **A-M2:** "Check folder now" that reopens the folder says "Read" without reading with the new core.
+- **U-L1:** a PIN shorter than 4 digits costs one of the 5 free tries, which walk step 4 counts.
+- **U-L6:** a wrong current PIN shows in the error colour, against R122.
+- The two R16 tests named in U-M2 that claim more than they check.
+
+**Files:** `DevicePort` (Ports.kt) and `DeviceAdapter.kt`, for a regrant that keeps the folder's id, key and records and
+swaps only the URI and its grant. Also `MedicAllDevice` or `FolderRegistry` in `data`, `SyncFolders.kt`,
+`FirstRunState.kt`, `FirstRun.kt`, the lock screen and App lock settings, and their tests.
+
+**Steps:**
+- [ ] **U-M2:** add `DevicePort.regrantFolder(folderId, newUri)`, which checks that the picked tree holds the same key
+  folder and passphrase file, then updates the stored URI. Release the old grant only after the new one works.
+  "Choose folder again" calls it. Rewrite both R16 tests so they pick, submit and see the folder read again.
+- [ ] **U-M1:** the join's `done` acts only if Join is still the top of the stack (a `Gate.held` check, as #28 does).
+  Back stays live.
+- [ ] **U-M3:** a failed resume shows its words and offers "Try again". It never resets to step 1 while a folder is open.
+- [ ] **A-M2:** after a reopen inside `checkFolder`, sync once with the new core before reporting.
+- [ ] **U-L1:** a PIN under 4 digits is refused on screen and never reaches the lock.
+- [ ] **U-L6:** app lock settings use the text colour, with words, for a wrong current PIN and its wait.
+
+## PR 3: One sync or reopen at a time per folder
+
+**Findings:**
+- D-M1, a closed core keeps syncing beside its replacement, with its own clock and lock;
+- A-M1, serialised only by the screen's `busy` flag;
+- D-L3, the public plaintext-database opener;
+- A-L1, two first seals racing on the wrapping key;
+- A-L4, a set-aside settings file disables the orphan sweep for good.
+
+**Steps:**
+- [ ] **D-M1:** `MedicAllCore.close()` stops new work and waits for one running sync. `MedicAllDevice` keeps one sync
+  lock and one HLC clock per folder, shared across reopen. Test: a sync on the old core during a reopen loses no line,
+  and no two writes share a stamp.
+- [ ] **A-M1:** add a lock per folder in `DeviceAdapter` around check and reopen.
+- [ ] **D-L3:** move `openMedicAllDatabase(context)` to the test source set, or make it internal and rename it
+  `openPlainDatabaseForTests`.
+- [ ] **A-L1:** make wrapping-key creation in `KeyVault` single-flight.
+- [ ] **A-L4:** keep the orphan sweep working after a set-aside settings file, as the report proposes.
+
+## PR 4: Attachments streamed, not held whole (D-H1)
+
+**Why here:** attachments have no screen until phase 6, so nothing hits this today. It must land before phase 6 or
+before any real attachment.
+
+**Steps:**
+- [ ] Seal and open attachments as streams with a bounded buffer. Add a test that a file larger than the test heap
+  seals and opens.
+- [ ] `BlobSync.exchange()` compares size and hash from metadata, never by reading the file, and runs once per
+  `syncNow`.
+- [ ] **D-L2:** a damaged folder copy with the same size is caught by the hash and replaced (R23).
+- [ ] **D-L1:** a purge put and taken back in the same merge doesn't force a full re-read.
+
+## PR 5: The R109 passphrase change (D-M2)
+
+This is new behaviour, not a repair: there is no change API, and nothing writes the fresh automatic and weekly backups.
+
+- [ ] Add a data-layer change API. It writes the new key file, then a new automatic and weekly backup that open only
+  with the new passphrase, and leaves the old backups untouched.
+- [ ] Settings › Sync folders › "Change passphrase", with the gate's reopen on other devices (already built).
+- [ ] Meet R109's Acceptance line in full. Remove the "Not checked" evidence once a test covers it.
+- [ ] **Owner ruling needed** before starting: the wording and where the action lives (layout pass, provisional).
+
+## PR 6: The Low findings left
+
+Small findings, in one PR with one commit per area, each with a test where behaviour changes:
+- **U-L2:** turning the lock off leaves the fingerprint key behind if the screen goes while the change runs.
+- **U-L3:** the port contracts' KDoc doesn't say:
+  - folder order;
+  - how tries are counted;
+  - which thread callbacks run on.
+- **U-L4:** composables read the lock and the fingerprint port directly. Move those reads to holders.
+- **U-L5:** the birth-date check and `todayIso()` are defined twice. Keep one.
+- **A-L2:** grants of folders no longer used are never released. Release them on leave and on regrant.
+- **A-L3:** the fingerprint comment overclaims. Reword it.
+- **A-L5:** update plan Task 2 to the shell that exists and record its progress.
+- **A-L6:** add a test for `setRecentsScreenshotEnabled`.
+- **A-L7:** the harness joins only with `create = true` when the folder has no key, and guards its grant.
+- **A-L8:** remove the unused entry points.
+- **Comments and test names:** fix those that overclaim, among them `databaseKeyIsRandom_SPEC_R10`, and `FolderSync`'s
+  "serialised" once PR 3 makes it true.
+- **B-TOOLCHAIN-001:** confirm KSP, Room, Compose Multiplatform and the KMP library plugin against AGP 9.3.2 and
+  Kotlin 2.4.10 from their release notes. Record the result in this plan.
+- **B-KEY-001:** decide on `setUnlockedDeviceRequired(true)` after a test on the three R09 phones.
+- **Info:** `<uses-feature android:name="android.hardware.fingerprint" android:required="false"/>`.
+
+## Order and the walk
+
+1. PR 1, then reinstall the walk phones.
+2. PR 2.
+3. Then the phase 2 walk (2b plan, Task 8).
+4. PRs 3 to 6 after the walk, in this order. PR 3 must land before any second sync trigger (background sync) exists,
+   and PR 4 before phase 6.
+
+## Progress
+
+- 2026-12-07: plan written from the four reports.
