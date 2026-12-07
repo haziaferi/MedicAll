@@ -410,6 +410,34 @@ class FirstRunTest {
         onNodeWithText("Profile A").assertExists()
     }
 
+    // SPEC:R110 a resume that fails (a device read, once) shows what went wrong and Try again, never the purpose step:
+    // from there first run could not finish, its folder already joined. Try again resumes at the profile step.
+    @Test
+    fun failedResumeOffersTryAgain_SPEC_R110() = runComposeUiTest {
+        val device = FakeDevice().apply {
+            addFolder("folder-1", "Folder A")
+            firstRunPendingKept = true
+        }
+        val gate = gate(device)
+        setContent { MedicAllTheme(Palette.DEFAULT, dark = false) { Root(gate) } }
+        // The gate's start: first run is drawn, and its resume check waits on the device.
+        deviceAnswers()
+        assertEquals(GateState.NeedsFolder, gate.state.value)
+        device.profilesFailures = 1
+        deviceAnswers()
+        deviceAnswers()
+        onNodeWithText(FirstRunText.failed).assertExists()
+        onNodeWithText(FirstRunText.stepOf(1)).assertDoesNotExist()
+        onNodeWithText(FirstRunText.purpose).assertDoesNotExist()
+
+        tap(FirstRunText.tryAgain)
+        deviceAnswers()
+        deviceAnswers()
+        onNodeWithText(FirstRunText.stepOf(4)).assertExists()
+        onNodeWithText(FirstRunText.failed).assertDoesNotExist()
+        assertTrue(device.joinsAndAdds().isEmpty())
+    }
+
     // SPEC:R110 until the device has said whether first run resumes, no step is drawn: the purpose step's "Continue"
     // can't be tapped and then be overtaken by the resume.
     @Test

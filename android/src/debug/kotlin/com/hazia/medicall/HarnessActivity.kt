@@ -313,7 +313,8 @@ class HarnessActivity : Activity() {
                 val kept = KeyVault.forFolder(this, f.id).loadPassphrase()
                 if (kept == null) "${f.label}: the key folder changed; join again with the passphrase"
                 else when (val o = runBlocking { p.device.reopen(f.id, kept) }.also { kept.fill(' ') }) {
-                    is Opened.Ready -> "${f.label}: opened again with the kept passphrase"
+                    // Read once more with the new core: the old one held back the lines under the new key.
+                    is Opened.Ready -> "${f.label}: opened again with the kept passphrase, ${runBlocking { o.core.syncNow() }.imported}"
                     is Opened.Refused -> "${f.label}: ${refusal(o.reason)}"
                 }
             }

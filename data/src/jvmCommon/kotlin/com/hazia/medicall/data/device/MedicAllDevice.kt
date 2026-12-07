@@ -1,5 +1,6 @@
 package com.hazia.medicall.data.device
 
+import com.hazia.medicall.core.crypto.Unlock
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.DeviceLook
@@ -75,7 +76,7 @@ class MedicAllDevice(
         val opened = open(candidate, passphrase, create)
         if (opened is Opened.Ready) {
             try {
-                registry.add(label, folderUri, candidate.id)
+                registry.add(label, folderUri, candidate.id, keyId = opened.core.keyId)
             } catch (e: Exception) {
                 // Not remembered: nothing of it may stay open.
                 opened.core.close()
@@ -99,7 +100,7 @@ class MedicAllDevice(
             results[f.id] = try {
                 val passphrase = passphraseOf(f) ?: continue
                 try {
-                    Result.success(open(f, passphrase, false).also { if (it is Opened.Ready) cores[f.id] = it.core })
+                    Result.success(open(f, passphrase, false).also { if (it is Opened.Ready) { cores[f.id] = it.core; keepKeyId(f.id, it.core) } })
                 } finally {
                     passphrase.fill(' ')
                 }
@@ -120,7 +121,56 @@ class MedicAllDevice(
     suspend fun reopen(folderId: String, passphrase: CharArray): Opened = changes.withLock {
         val folder = requireNotNull(registry.folders().firstOrNull { it.id == folderId }) { "no joined folder $folderId" }
         val opened = open(folder, passphrase, false)
-        if (opened is Opened.Ready) cores.put(folderId, opened.core)?.close()
+        if (opened is Opened.Ready) {
+            cores.put(folderId, opened.core)?.close()
+            keepKeyId(folderId, opened.core)
+        }
+        opened
+    }
+
+    /**
+     * Keeps [core]'s key id as folder [folderId]'s identity (SPEC:R16): filled in for a folder joined before it was kept,
+     * moved on after a passphrase change. A failed write is left to the next open: the folder is open all the same.
+     */
+    private fun keepKeyId(folderId: String, core: MedicAllCore) {
+        try {
+            registry.setKeyId(folderId, core.keyId)
+        } catch (e: Exception) {
+            // Kept at the next open.
+        }
+    }
+
+    /**
+     * Folder [folderId] picked again at [folderUri] after its grant was lost (SPEC:R16): the same sync folder, so it keeps
+     * its id, database, records and backup folder, and only its URI changes. It opens there with [passphrase] (the one
+     * the device keeps); only when that opens it, and when it is this sync folder, is the new URI remembered and the old
+     * core closed. It is this folder when its key chain knows the key id the device kept for it ([JoinedFolder.keyId]),
+     * or, while the folder is open here, when the open core's chain knows the picked folder's key (its own key file,
+     * not yet past a passphrase change); every key file of the folder carries its first key on, and no other folder's
+     * does, whether or not it is open and whatever passphrase it shares. Otherwise nothing is written, remembered or
+     * opened, and the reason is [Unlock.WrongPassphrase] (this folder's passphrase does not open it as this folder):
+     * another joined folder's URI, another folder's key, or a folder with no key id kept that is not open (joined before
+     * the id was kept and not opened since: the device does not guess). The caller still owns, and clears, [passphrase].
+     */
+    suspend fun regrant(folderId: String, folderUri: String, passphrase: CharArray): Opened = changes.withLock {
+        val folder = requireNotNull(registry.folders().firstOrNull { it.id == folderId }) { "no joined folder $folderId" }
+        if (registry.folders().any { it.id != folderId && it.folderUri == folderUri }) return@withLock Opened.Refused(Unlock.WrongPassphrase)
+        val opened = open(folder.copy(folderUri = folderUri), passphrase, false)
+        if (opened !is Opened.Ready) return@withLock opened
+        val old = cores[folderId]
+        val kept = folder.keyId ?: old?.keyId
+        val same = (kept != null && opened.core.knowsKey(kept)) || (old != null && old.knowsKey(opened.core.keyId))
+        if (!same) {
+            opened.core.close()
+            return@withLock Opened.Refused(Unlock.WrongPassphrase)
+        }
+        try {
+            registry.moveTo(folderId, folderUri, opened.core.keyId)
+        } catch (e: Exception) {
+            opened.core.close()
+            throw e
+        }
+        cores.put(folderId, opened.core)?.close()
         opened
     }
 

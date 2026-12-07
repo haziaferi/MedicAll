@@ -344,4 +344,137 @@ class MedicAllDeviceTest {
         assertIs<Opened.Ready>(result.getValue(idB).getOrThrow())
         assertEquals(listOf("Profile B"), again.profiles().map { it.second.name })
     }
+
+    /** A copy of [from]'s files at a new place, as the same Syncthing folder reached by another URI. */
+    private fun copyOf(from: Path, name: String): Path {
+        val to = tmp.newFolder(name).toPath()
+        Files.walk(from).use { s ->
+            s.forEach { p -> val t = to.resolve(from.relativize(p).toString()); if (Files.isDirectory(p)) Files.createDirectories(t) else Files.copy(p, t) }
+        }
+        return to
+    }
+
+    // SPEC:R16 a folder whose grant was lost, picked again: the same folder (its id, database and records) at the URI
+    // picked, opened with the passphrase the device keeps. Not a join: nothing new is remembered.
+    @Test
+    fun aFolderPickedAgainKeepsItsIdAndRecords_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val one = phone.device()
+        val core = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val profile = core.addProfile("Profile A")
+        val id = one.folders().single().id
+        val moved = copyOf(folderA, "sync-a-moved")
+
+        val again = assertIs<Opened.Ready>(one.regrant(id, moved.toString(), passA.toCharArray())).core
+        assertEquals(listOf(JoinedFolder(id, "Folder A", moved.toString(), null, core.keyId)), one.folders())
+        assertTrue(one.core(id) === again)
+        assertEquals(listOf(profile), again.profiles().map { it.id })
+        assertFailsWith<IllegalStateException> { core.backUp(DirectoryBackupTarget(tmp.newFolder("old").toPath())) }
+
+        // Kept: a restart opens it at the URI picked.
+        val restarted = phone.device()
+        assertIs<Opened.Ready>(restarted.openAll { passA.toCharArray() }.getValue(id).getOrThrow())
+        assertEquals(listOf("Profile A"), restarted.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R10 a folder shut at start (its grant lost) is picked again and opens, with its records.
+    @Test
+    fun aShutFolderPickedAgainOpens_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile A")
+        val shut = phone.device()
+        val id = shut.folders().single().id
+        assertNull(shut.core(id))
+
+        assertIs<Opened.Ready>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertEquals(listOf("Profile A"), shut.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R10 a tree that is not this folder is refused, and nothing changes: another joined folder, a folder
+    // whose key the kept passphrase does not open, or one with the same passphrase but a key of its own.
+    @Test
+    fun anotherFolderPickedAgainIsRefused_SPEC_R16() = runBlocking {
+        val one = Phone("phone-1").device()
+        val core = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
+        val before = one.folders()
+        val id = before.first().id
+
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(one.regrant(id, folderB.toString(), passA.toCharArray())).reason)
+        val otherKey = tmp.newFolder("sync-c").toPath()
+        assertIs<Opened.Refused>(one.regrant(id, otherKey.toString(), passA.toCharArray()))
+        KeyFolder(DirectorySyncFolder(otherKey)).create(passA.toCharArray())
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(one.regrant(id, otherKey.toString(), passA.toCharArray())).reason)
+
+        assertEquals(before, one.folders())
+        assertTrue(one.core(id) === core)
+        assertFailsWith<IllegalArgumentException> { one.regrant("no-such-folder", folderA.toString(), passA.toCharArray()) }
+        Unit
+    }
+
+    // SPEC:R16 SPEC:R10 the HIGH case: a folder shut at start has no open key chain to compare, and another folder made
+    // with the same passphrase opens with it. The key id kept at the join tells them apart: refused, nothing written,
+    // remembered or opened, and the other folder's files are left as they were.
+    @Test
+    fun aShutFolderIsNotTakenForAnotherWithItsPassphrase_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile A")
+        val other = Phone("phone-2").device()
+        assertIs<Opened.Ready>(other.join("Folder X", folderB.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile X")
+        other.closeAll {}
+
+        val shut = phone.device()
+        val before = shut.folders()
+        val id = before.single().id
+        val files = snapshot(folderB)
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(shut.regrant(id, folderB.toString(), passA.toCharArray())).reason)
+        assertEquals(before, shut.folders())
+        assertEquals(before, phone.device().folders(), "nothing written")
+        assertNull(shut.core(id))
+        assertTrue(shut.profiles().isEmpty())
+        assertEquals(files, snapshot(folderB), "the other folder is left as it was")
+
+        // The folder's own files, at a new place, still open.
+        assertIs<Opened.Ready>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertEquals(listOf("Profile A"), shut.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R109 the folder's passphrase changed on another device while this one was shut: its new key file
+    // still carries the key kept here, so it is the same folder, and the new key id is kept from then on.
+    @Test
+    fun aShutFolderPickedAgainAfterAPassphraseChangeOpens_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val joined = assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val first = joined.keyId
+        val moved = copyOf(folderA, "sync-a-moved")
+        KeyFolder(DirectorySyncFolder(moved)).change(passA.toCharArray(), passB.toCharArray())
+
+        val shut = phone.device()
+        val id = shut.folders().single().id
+        val again = assertIs<Opened.Ready>(shut.regrant(id, moved.toString(), passB.toCharArray())).core
+        assertTrue(again.keyId != first)
+        assertEquals(again.keyId, phone.device().folders().single().keyId)
+    }
+
+    // SPEC:R16 a folder joined before key ids were kept has none: it gets it at its next open. Until then, shut, it is
+    // not guessed at: even its own files are refused.
+    @Test
+    fun aFolderJoinedBeforeKeyIdsGetsItsIdAtTheNextOpen_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val core = assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val keyId = core.keyId
+        val id = phone.device().folders().single().id
+        // As a file written before the key id was kept.
+        phone.settings.bytes = Regex(""","key":"[^"]*"""").replace(phone.settings.bytes!!.decodeToString(), "").encodeToByteArray()
+        assertNull(phone.device().folders().single().keyId)
+
+        val shut = phone.device()
+        assertIs<Opened.Refused>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertNull(shut.core(id))
+
+        val opened = phone.device()
+        assertIs<Opened.Ready>(opened.openAll { passA.toCharArray() }.getValue(id).getOrThrow())
+        assertEquals(keyId, opened.folders().single().keyId)
+        assertEquals(keyId, phone.device().folders().single().keyId, "written down")
+    }
 }

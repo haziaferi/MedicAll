@@ -133,7 +133,7 @@ fun LockSettings(gate: Gate) {
             )
             holder.message?.let { m ->
                 IconLine(
-                    if (m.error) MedicAllIcons.Phosphor.Info else MedicAllIcons.Phosphor.Check,
+                    if (m.done) MedicAllIcons.Phosphor.Check else MedicAllIcons.Phosphor.Info,
                     m.words,
                     if (m.error) c.error else c.text,
                     live = true,
@@ -235,7 +235,11 @@ private fun FingerprintRow(holder: LockSettingsHolder) {
 
 internal enum class Form { TURN_ON, CHANGE, TURN_OFF }
 
-internal data class Message(val words: String, val error: Boolean)
+/**
+ * A line under the lock settings: in the error colour only when [error] (what went wrong, SPEC:R122); [done] (a change
+ * made) takes the Check icon, anything else the Info icon, as a wrong current PIN and its wait do, in the text colour.
+ */
+internal data class Message(val words: String, val error: Boolean, val done: Boolean = !error)
 
 /**
  * The lock settings' state, read from [AppLock] on the gate's IO dispatcher. Each change runs there too, then the gate
@@ -346,8 +350,9 @@ internal class LockSettingsHolder(private val gate: Gate, private val scope: Cor
                         )
                     }
                 }
-                is Verdict.Wrong -> Message(LockSettingsText.wrongPin(verdict.triesLeft), error = true)
-                is Verdict.Wait -> Message(LockSettingsText.wait(verdict.millis), error = true)
+                // A wrong PIN is not an error (SPEC:R122, SPEC:R119): words and the Info icon, in the text colour.
+                is Verdict.Wrong -> Message(LockSettingsText.wrongPin(verdict.triesLeft), error = false, done = false)
+                is Verdict.Wait -> Message(LockSettingsText.wait(verdict.millis), error = false, done = false)
             }
         }
     }

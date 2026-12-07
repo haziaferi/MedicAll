@@ -106,15 +106,26 @@ swaps only the URI and its grant. Also `MedicAllDevice` or `FolderRegistry` in `
 `FirstRunState.kt`, `FirstRun.kt`, the lock screen and App lock settings, and their tests.
 
 **Steps:**
-- [ ] **U-M2:** add `DevicePort.regrantFolder(folderId, newUri)`, which checks that the picked tree holds the same key
+- [x] **U-M2:** add `DevicePort.regrantFolder(folderId, newUri)`, which checks that the picked tree holds the same key
   folder and passphrase file, then updates the stored URI. Release the old grant only after the new one works.
   "Choose folder again" calls it. Rewrite both R16 tests so they pick, submit and see the folder read again.
-- [ ] **U-M1:** the join's `done` acts only if Join is still the top of the stack (a `Gate.held` check, as #28 does).
-  Back stays live.
-- [ ] **U-M3:** a failed resume shows its words and offers "Try again". It never resets to step 1 while a folder is open.
-- [ ] **A-M2:** after a reopen inside `checkFolder`, sync once with the new core before reporting.
-- [ ] **U-L1:** a PIN under 4 digits is refused on screen and never reaches the lock.
-- [ ] **U-L6:** app lock settings use the text colour, with words, for a wrong current PIN and its wait.
+  - **As built:** `MedicAllDevice.regrant` opens the folder at the new URI with the passphrase the vault keeps. The
+    device settings keep each folder's key id (`JoinedFolder.keyId`, written at join, regrant and every open), and
+    the picked tree's key chain must know it (`MedicAllCore.knowsKey`): a passphrase change seals older keys in, so
+    the folder's own files pass, and another folder with the same passphrase is refused, open or shut. Another joined
+    folder's URI is refused too. A refusal changes nothing and the card says so. A refused pick's grant is released
+    when nothing else uses it.
+  - **Known limit closed** (the 2026-12-07 review of #32 rated the shut-folder case HIGH): it was the kept passphrase
+    alone for a folder shut since start. What is left: a folder joined before key ids were kept, and shut since, has
+    no id to check, so its pick is refused until it opens once with the kept passphrase (it then gets its id). Only
+    debug builds with invented data predate this.
+- [x] **U-M1:** the join's `done` acts only if Join is still the top of the stack (a `Gate.held` check, as #28 does).
+  Back stays live. As built: `Gate.leave(screen, holder)` pops only while that screen is on top with that holder.
+- [x] **U-M3:** a failed resume shows its words and offers "Try again". It never resets to step 1 while a folder is open.
+- [x] **A-M2:** after a reopen inside `checkFolder`, sync once with the new core before reporting. The debug harness
+  does the same.
+- [x] **U-L1:** a PIN under 4 digits is refused on screen and never reaches the lock.
+- [x] **U-L6:** app lock settings use the text colour, with words, for a wrong current PIN and its wait.
 
 ## PR 3: One sync or reopen at a time per folder
 

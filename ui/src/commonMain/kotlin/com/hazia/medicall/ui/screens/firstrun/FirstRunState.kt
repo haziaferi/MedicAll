@@ -12,6 +12,7 @@ import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.app.Opening
 import com.hazia.medicall.ui.app.ProfileView
+import com.hazia.medicall.ui.app.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,9 +135,13 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
                 existing = profiles
                 notice = null
                 step = FirstRunStep.PROFILE
+                resumeFailed = false
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // Not back to the purpose step: a folder joined may be open, and joining again would be refused or
+                // join a second one. The words, and Try again.
+                resumeFailed = true
                 notice = Notice(FirstRunText.failed, isError = true)
             } finally {
                 resuming = false
@@ -144,8 +149,20 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
         }
     }
 
+    /** The device failed while first run resumed: its words and "Try again" are drawn ([retryResume]), no step. */
+    var resumeFailed by mutableStateOf(false)
+        private set
+
+    /** "Try again" after [resumeFailed]: asks the device again. */
+    fun retryResume() {
+        if (resuming || !resumeFailed) return
+        resuming = true
+        notice = null
+        resume()
+    }
+
     fun toFolder() {
-        if (resuming) return
+        if (resuming || resumeFailed) return
         notice = null
         step = FirstRunStep.FOLDER
     }
@@ -388,8 +405,9 @@ class PassphraseState internal constructor(private val gate: Gate, val folder: F
                         else refusal(opened.reason)
                     Opening.Ready -> {
                         notice = null
-                        // Joined from Settings: back where the person came from; the profiles show on Profiles.
-                        if (folder == null) gate.back()
+                        // Joined from Settings: back where the person came from; the profiles show on Profiles. Only
+                        // while this Join is still on top: Back stays live during the join, and must not cost a screen.
+                        if (folder == null) gate.leave(Screen.JoinFolder, this@PassphraseState)
                         gate.refresh()
                         onDone()
                     }

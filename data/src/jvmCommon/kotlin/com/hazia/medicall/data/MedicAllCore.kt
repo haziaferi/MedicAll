@@ -330,6 +330,16 @@ class MedicAllCore private constructor(
      */
     fun passphraseOpens(passphrase: CharArray): Boolean = passphraseOpens(folder, passphrase)
 
+    /**
+     * The id of this sync folder's current key (SPEC:R109). Each folder makes its own first key, and a passphrase
+     * change seals the older keys into the new one's chain, so a key id names one sync folder: the device keeps it, and
+     * a folder picked again must know it (SPEC:R16), not be another folder with the same passphrase.
+     */
+    val keyId: String get() = cipher.currentKeyId
+
+    /** True when key [id] is in this folder's key chain: its current key, or one sealed in by a passphrase change. */
+    fun knowsKey(id: String): Boolean = cipher.knows(id)
+
     /** Clears this core's copy of the passphrase; the backup calls refuse after it. */
     fun close() {
         closed = true

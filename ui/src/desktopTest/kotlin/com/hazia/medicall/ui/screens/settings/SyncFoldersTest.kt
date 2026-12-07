@@ -104,16 +104,42 @@ class SyncFoldersTest {
     }
 
     @Test
-    fun unreachableFolderOffersRepick_SPEC_R16() = runComposeUiTest {
+    fun unreachableFolderPickedAgainIsReadAgain_SPEC_R16() = runComposeUiTest {
         fake.folderList[0] = fake.folderList[0].copy(open = false, reachable = false)
+        fake.checkResult = FolderCheck.Read(changed = 2, waiting = 0)
         val gate = gate()
+        // The person picks the same folder: its grant is taken again.
+        gate.attach(FakeFingerprint(), FolderPicker { done -> done("content://tree/folder-a") })
         show(gate)
         answer()
         onNodeWithText(SyncFoldersText.unreachable).assertExists()
         onNodeWithText(SyncFoldersText.checkNow).assertDoesNotExist()
         onNodeWithText(SyncFoldersText.chooseAgain).performClick()
-        waitForIdle()
-        assertEquals(Screen.JoinFolder, gate.stack.last())
+        answer()
+        // Not a join, which the device refuses for a folder it already has: the folder is picked again and read.
+        assertTrue("regrantFolder folder-a content://tree/folder-a" in fake.calls)
+        assertTrue(fake.calls.none { it.startsWith("join") })
+        assertTrue(Screen.JoinFolder !in gate.stack)
+        onNodeWithText(SyncFoldersText.unreachable).assertDoesNotExist()
+        onNodeWithText("Read 10:42, 2 changes").assertExists()
+        onNodeWithText(SyncFoldersText.checkNow).assertExists()
+    }
+
+    @Test
+    fun anotherFolderPickedAgainChangesNothing_SPEC_R16() = runComposeUiTest {
+        fake.folderList[0] = fake.folderList[0].copy(open = false, reachable = false)
+        fake.otherTrees += "content://tree/someone-else"
+        val gate = gate()
+        gate.attach(FakeFingerprint(), FolderPicker { done -> done("content://tree/someone-else") })
+        show(gate)
+        answer()
+        onNodeWithText(SyncFoldersText.chooseAgain).performClick()
+        answer()
+        assertTrue("regrantFolder folder-a content://tree/someone-else" in fake.calls)
+        assertEquals("content://tree/folder-a", fake.uris["folder-a"])
+        onNodeWithText(SyncFoldersText.unreachable).assertExists()
+        onNodeWithText(SyncFoldersText.notThisFolder).assertExists()
+        onNodeWithText(SyncFoldersText.chooseAgain).assertIsEnabled()
     }
 
     @Test

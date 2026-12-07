@@ -131,14 +131,15 @@ class PickAcrossLockTest {
         answer()
         onNodeWithText(SyncFoldersText.chooseAgain).performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText(FirstRunText.chooseFolder).performClick()
-        waitForIdle()
 
         lockWhileAway(fake, gate)
-        unlockThenAnswer(fake, gate, FOLDER_B)
+        // Folder C's own tree, picked again behind the lock: answered to Sync folders after the unlock, and kept.
+        unlockThenAnswer(fake, gate, "content://tree/folder-c")
 
-        assertEquals(Screen.JoinFolder, gate.stack.last())
-        onNodeWithText(FirstRunText.chosen("Folder B")).assertExists()
+        assertTrue("regrantFolder folder-c content://tree/folder-c" in fake.calls, fake.calls.toString())
+        assertEquals(Screen.SyncFolders, gate.stack.last())
+        assertTrue(fake.folderList.single { it.id == "folder-c" }.reachable)
+        onNodeWithText(SyncFoldersText.unreachable).assertDoesNotExist()
     }
 
     @Test
