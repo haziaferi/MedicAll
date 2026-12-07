@@ -71,6 +71,7 @@ class ScreenRenders {
     /** First run walked to step [step] (2 folder, 3 passphrase, 4 profile, 5 app lock), each step settled. */
     private fun Steps.firstRunAt(gate: Gate, step: Int) {
         val s = firstRunOf(gate)
+        s.startResume() // made outside a composition here, so started by its maker
         settle() // its resume answers first
         s.toFolder()
         if (step >= 3) s.chooseFolder(FolderChoice.CREATE)

@@ -45,6 +45,7 @@ import com.hazia.medicall.ui.app.FailedText
 import com.hazia.medicall.ui.app.FingerprintPort
 import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.Gate
+import com.hazia.medicall.ui.app.GateState
 import com.hazia.medicall.ui.app.Root
 import com.hazia.medicall.ui.screens.settings.LocalTimeNow
 import com.hazia.medicall.ui.screens.settings.LocalVersionName
@@ -158,6 +159,34 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         secureWhileLockOn()
         super.onPause()
+    }
+
+    /**
+     * `adb shell dumpsys activity top` (shell only): where the start stands, by name only. Building, a gate in Starting and
+     * first run waiting on its resume all draw the same blank ground; this tells them apart (CI's smoke check keeps it).
+     * It ships in the release: class and state names only, never a profile or folder name, a URI, an id or a key.
+     */
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        super.dump(prefix, fd, writer, args)
+        val gate = app.gate
+        // Spelled out: R8 renames the classes, so their own names would read as single letters.
+        val boot = when (app.boot.value) {
+            Boot.Building -> "Building"
+            Boot.Broken -> "Broken"
+            is Boot.Built -> "Built"
+        }
+        writer.println("${prefix}MedicAll start: boot=$boot device=${app.device != null} bound=$bound")
+        if (gate != null) {
+            val state = when (gate.state.value) {
+                GateState.Starting -> "Starting"
+                GateState.NeedsFolder -> "NeedsFolder"
+                is GateState.NeedsPassphrase -> "NeedsPassphrase"
+                GateState.Locked -> "Locked"
+                GateState.Ready -> "Ready"
+                GateState.Failed -> "Failed"
+            }
+            writer.println("${prefix}MedicAll gate: state=$state screens=${gate.stack.size} firstRun=[${com.hazia.medicall.ui.screens.firstrun.firstRunStanding(gate)}]")
+        }
     }
 
     override fun onDestroy() {

@@ -277,6 +277,9 @@ class StepDispatcher : CoroutineDispatcher() {
         synchronized(queue) { queue.addLast(block) }
     }
 
+    /** How much work waits to run. */
+    val pending: Int get() = synchronized(queue) { queue.size }
+
     /** Runs everything queued, including what that work queues in turn. */
     fun run() {
         while (true) {
