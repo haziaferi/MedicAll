@@ -56,8 +56,17 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
     /** Runs once inside the next [profiles] call, after it has read the list and before it answers. */
     var whileProfilesAnswer: (() -> Unit)? = null
 
-    fun addFolder(id: String, label: String, open: Boolean = true, reachable: Boolean = true): FolderView =
-        FolderView(id, label, open, reachable, backupChosen = false).also { folderList += it }
+    /** Each joined folder's URI, by folder id: a join of one already joined is refused, as the device refuses it. */
+    val uris = mutableMapOf<String, String>()
+
+    /** Folder URIs that hold another sync folder: picked again ([regrantFolder]) for a folder, they are refused. */
+    val otherTrees = mutableSetOf<String>()
+
+    /** When set, [join] waits for it before it answers, as a slow key derivation would. */
+    var joinHold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    fun addFolder(id: String, label: String, open: Boolean = true, reachable: Boolean = true, uri: String = "content://tree/$id"): FolderView =
+        FolderView(id, label, open, reachable, backupChosen = false).also { folderList += it; uris[id] = uri }
 
     fun addShownProfile(folderId: String, profileId: String, name: String, shown: Boolean = true): ProfileView =
         ProfileView(ProfileRef(folderId, profileId), name, birthDate = null, ModuleView.entries.toSet(), shown,
@@ -89,13 +98,25 @@ class FakeDevice(lockState: LockState = LockState.OFF) : DevicePort {
         joinCreates += create
         passphrasesSeen += passphrase.concatToString()
         passphraseArrays += passphrase
+        joinHold?.await()
+        // As the device: a folder already joined is refused before anything opens.
+        check(folderUri !in uris.values) { "this folder is already joined" }
         if (!create && folderUri in keyless) return Opening.Refused(Unlock.NoKeyFile)
         val result = joinResult
         if (result == Opening.Ready) {
             keyless -= folderUri
-            addFolder("folder-${folderList.size + 1}", label)
+            addFolder("folder-${folderList.size + 1}", label, uri = folderUri)
         }
         return result
+    }
+
+    /** As the device: the same folder at [uri] opens again and is kept; another joined folder or tree is refused. */
+    override suspend fun regrantFolder(folderId: String, uri: String): Opening {
+        calls += "regrantFolder $folderId $uri"
+        if (uris.any { (id, u) -> id != folderId && u == uri } || uri in otherTrees) return Opening.Refused(Unlock.WrongPassphrase)
+        uris[folderId] = uri
+        replaceFolder(folderId) { it.copy(open = true, reachable = true) }
+        return Opening.Ready
     }
 
     override fun firstRunPending(): Boolean = firstRunPendingKept

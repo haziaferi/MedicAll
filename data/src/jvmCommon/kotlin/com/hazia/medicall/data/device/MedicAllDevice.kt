@@ -1,5 +1,6 @@
 package com.hazia.medicall.data.device
 
+import com.hazia.medicall.core.crypto.Unlock
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.DeviceLook
@@ -121,6 +122,36 @@ class MedicAllDevice(
         val folder = requireNotNull(registry.folders().firstOrNull { it.id == folderId }) { "no joined folder $folderId" }
         val opened = open(folder, passphrase, false)
         if (opened is Opened.Ready) cores.put(folderId, opened.core)?.close()
+        opened
+    }
+
+    /**
+     * Folder [folderId] picked again at [folderUri] after its grant was lost (SPEC:R16): the same sync folder, so it keeps
+     * its id, database, records and backup folder, and only its URI changes. It opens there with [passphrase] (the one
+     * the device keeps); only when that opens it, and when its key is the open core's own key chain
+     * ([MedicAllCore.sharesKeysWith]), is the new URI remembered and the old core closed. Otherwise nothing changes, and
+     * the reason is given: another joined folder's URI, or a folder whose key is not this one's, is
+     * [Unlock.WrongPassphrase] (this folder's passphrase does not open it as this folder). A folder shut until now has no
+     * key chain to compare: the kept passphrase opening its key file is the check (two folders with one passphrase are
+     * not told apart there). The caller still owns, and clears, [passphrase].
+     */
+    suspend fun regrant(folderId: String, folderUri: String, passphrase: CharArray): Opened = changes.withLock {
+        val folder = requireNotNull(registry.folders().firstOrNull { it.id == folderId }) { "no joined folder $folderId" }
+        if (registry.folders().any { it.id != folderId && it.folderUri == folderUri }) return@withLock Opened.Refused(Unlock.WrongPassphrase)
+        val opened = open(folder.copy(folderUri = folderUri), passphrase, false)
+        if (opened !is Opened.Ready) return@withLock opened
+        val old = cores[folderId]
+        if (old != null && !opened.core.sharesKeysWith(old)) {
+            opened.core.close()
+            return@withLock Opened.Refused(Unlock.WrongPassphrase)
+        }
+        try {
+            registry.moveTo(folderId, folderUri)
+        } catch (e: Exception) {
+            opened.core.close()
+            throw e
+        }
+        cores.put(folderId, opened.core)?.close()
         opened
     }
 

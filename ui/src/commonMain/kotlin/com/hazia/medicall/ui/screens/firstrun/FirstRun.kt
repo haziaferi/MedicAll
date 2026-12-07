@@ -104,6 +104,7 @@ object FirstRunText {
     const val noDataYetJoin = "This folder has no MedicAll data yet. Nothing was written. Wait for Syncthing to bring it " +
         "from your other device, then try again."
     const val failed = "That didn't work. Nothing was lost; try again."
+    const val tryAgain = "Try again"
 
     const val profileTitle = "Your profile"
     const val name = "Name"
@@ -153,6 +154,8 @@ fun FirstRun(gate: Gate) {
     val state = remember(gate) { firstRunOf(gate) }
     // Until the device says whether first run resumes, the ground alone: no step to tap and then be overtaken.
     if (state.resuming) return Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
+    // The device failed while first run resumed: never back to its first step, which can't finish with a folder joined.
+    if (state.resumeFailed) return ResumeFailed(state)
     when (state.step) {
         FirstRunStep.PURPOSE -> PurposeStep(state)
         FirstRunStep.FOLDER -> FolderStep(gate, state)
@@ -208,6 +211,15 @@ fun PassphraseStep(gate: Gate, folder: FolderView?, onDone: () -> Unit = {}) {
             SecondaryButton(FirstRunText.notNow, enabled = !state.busy, onClick = notNow)
             Hint(FirstRunText.notNowWords)
         }
+    }
+}
+
+/** First run could not resume (SPEC:R110): what went wrong, and Try again, which asks the device again. */
+@Composable
+private fun ResumeFailed(state: FirstRunState) {
+    StepScreen(FirstRunText.title, step = null) {
+        state.notice?.let { NoticeLine(it) }
+        PrimaryButton(FirstRunText.tryAgain, enabled = true) { state.retryResume() }
     }
 }
 

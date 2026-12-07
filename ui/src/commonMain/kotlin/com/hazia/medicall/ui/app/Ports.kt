@@ -37,6 +37,15 @@ interface DevicePort {
     /** Opens folder [folderId] again with its [passphrase], as after a passphrase change on another device. */
     suspend fun reopen(folderId: String, passphrase: CharArray): Opening
 
+    /**
+     * Folder [folderId], which can't be reached, picked again at [uri] (SPEC:R16): not a join. The same sync folder keeps
+     * its id, records and backup folder; it opens there with the passphrase the device keeps, and only then is [uri]
+     * kept in place of the old one (whose grant goes once the new one works). A tree that is not this folder (another
+     * joined folder, or a key this folder's passphrase does not open as its own) is [Opening.Refused] with
+     * [Unlock.WrongPassphrase], and nothing changes.
+     */
+    suspend fun regrantFolder(folderId: String, uri: String): Opening
+
     /** Every profile of the open folders, shown on this device or not; not those in the bin (SPEC:R110). */
     suspend fun profiles(): List<ProfileView>
 

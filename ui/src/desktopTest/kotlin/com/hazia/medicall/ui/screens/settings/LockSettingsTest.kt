@@ -1,5 +1,6 @@
 package com.hazia.medicall.ui.screens.settings
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.Palette
@@ -26,6 +28,7 @@ import com.hazia.medicall.ui.app.StepDispatcher
 import com.hazia.medicall.ui.app.assertNoTextCut
 import com.hazia.medicall.ui.app.setLargeFontContent
 import com.hazia.medicall.ui.theme.MedicAllTheme
+import com.hazia.medicall.ui.theme.coloursOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,6 +61,38 @@ class LockSettingsTest {
 
     /** Whether [pin] opens a lock made from what the device saved. */
     private fun savedPinIs(pin: String) = AppLock(fake.savedLock, { 0L }) {}.unlock(pin.toCharArray()) == Verdict.Ok
+
+    /** The colour [text] is drawn in, read from its text layout. */
+    private fun ComposeUiTest.colourOf(text: String) =
+        onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().let { node ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            layouts.single().layoutInput.style.color
+        }
+
+    // SPEC:R122 SPEC:R119 a wrong current PIN, and the wait it starts, are words in the text colour, not errors.
+    @Test
+    fun wrongCurrentPinIsNotAnError_SPEC_R122() = runComposeUiTest {
+        lockOn()
+        show(gate())
+        answer()
+        val colours = coloursOf(Palette.DEFAULT, dark = false)
+        onNodeWithText(LockSettingsText.turnOff).performClick()
+        waitForIdle()
+        fun wrongTry() {
+            type(LockSettingsText.currentPinTag, "1357")
+            onNodeWithText(LockSettingsText.turnOffConfirm).performScrollTo().performClick()
+            answer()
+        }
+        wrongTry()
+        assertEquals(colours.text, colourOf(LockSettingsText.wrongPin(4)))
+        // The free tries used up, the next try meets the wait.
+        repeat(AppLock.FREE_TRIES - 1) { wrongTry() }
+        wrongTry()
+        val wait = LockSettingsText.wait(AppLock.FIRST_WAIT)
+        assertEquals(colours.text, colourOf(wait))
+        assertTrue(fake.lock.isOn)
+    }
 
     @Test
     fun turnOnAsksPinTwice_SPEC_R11() = runComposeUiTest {

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.KeyboardType
+import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.LockState
 import com.hazia.medicall.core.lock.Verdict
 import com.hazia.medicall.core.look.Palette
@@ -199,6 +200,22 @@ class LockScreenTest {
         enterPin(pin)
         assertEquals(2, passed.size)
         assertTrue(passed.all { typed -> typed.all { it == '\u0000' } }, "every PIN array is zeroed after the try")
+    }
+
+    // SPEC:R11 a PIN is 4 to 6 digits: fewer never reach the lock, so they cost none of the free tries.
+    @Test
+    fun shortPinCostsNoTry_SPEC_R11() = runComposeUiTest {
+        val fake = device()
+        val gate = Gate(fake, io)
+        show(gate)
+        deviceAnswers()
+        repeat(AppLock.FREE_TRIES) { enterPin("12") }
+        onNodeWithText(LockScreenText.pinDigits).assertExists()
+        assertEquals(colours.text, colourOf(LockScreenText.pinDigits))
+        assertEquals("", field().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        // Five short tries later, the PIN still opens at once: none of them was counted.
+        enterPin(pin)
+        assertFalse(fake.lock.isLocked)
     }
 
     @Test

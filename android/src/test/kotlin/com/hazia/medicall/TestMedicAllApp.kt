@@ -86,6 +86,7 @@ class TestDevice : DevicePort {
     override fun folders(): List<FolderView> = listOf(folder)
     override suspend fun join(label: String, folderUri: String, passphrase: CharArray, create: Boolean): Opening = Opening.Ready
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening = Opening.Ready
+    override suspend fun regrantFolder(folderId: String, uri: String): Opening = Opening.Ready
     override suspend fun profiles(): List<ProfileView> = listOf(profile)
     override suspend fun addProfile(folderId: String, name: String, birthDate: String?): String = "profile-b"
     override suspend fun rename(ref: ProfileRef, name: String) = Unit

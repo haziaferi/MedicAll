@@ -140,6 +140,15 @@ class FolderRegistry(private val file: SealedFile) {
     /** Throws an [IllegalStateException] when [folderUri] is already joined. */
     @Synchronized fun checkNew(folderUri: String) = check(settings.folders.none { it.folderUri == folderUri }) { "this folder is already joined" }
 
+    /**
+     * Folder [id] is now reached at [folderUri] (picked again after its grant was lost, SPEC:R16): the same folder, its id
+     * and backup folder kept. A URI joined as another folder throws an [IllegalStateException].
+     */
+    @Synchronized fun moveTo(id: String, folderUri: String) {
+        check(settings.folders.none { it.id != id && it.folderUri == folderUri }) { "this folder is already joined" }
+        change(id) { it.copy(folderUri = folderUri) }
+    }
+
     @Synchronized fun rename(id: String, label: String) = change(id) { it.copy(label = label) }
 
     @Synchronized fun setBackup(id: String, backupUri: String?) = change(id) { it.copy(backupUri = backupUri) }

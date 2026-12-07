@@ -1,6 +1,7 @@
 package com.hazia.medicall
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import com.hazia.medicall.core.lock.AppLock
 import com.hazia.medicall.core.lock.Verdict
@@ -53,6 +54,32 @@ class DeviceAdapter(private val device: AndroidDevice, context: Context) : Devic
 
     override suspend fun reopen(folderId: String, passphrase: CharArray): Opening = phone.reopen(folderId, passphrase).opening()
 
+    /**
+     * Opens folder [folderId] at [uri] with the passphrase its vault keeps (SPEC:R16). Once that works, the old URI's
+     * grant is released; when it is refused, the grant the picker took for [uri] is. Either only when no folder and no
+     * backup folder uses that URI, so a grant still in use is never given up.
+     */
+    override suspend fun regrantFolder(folderId: String, uri: String): Opening {
+        val old = folder(folderId).folderUri
+        val kept = checkNotNull(KeyVault.forFolder(app, folderId).loadPassphrase()) { "no passphrase is kept for this folder" }
+        val opened = try {
+            phone.regrant(folderId, uri, kept)
+        } finally {
+            kept.fill(' ')
+        }
+        releaseUnused(if (opened is Opened.Ready) old else uri)
+        return opened.opening()
+    }
+
+    private fun releaseUnused(uri: String) {
+        if (phone.folders().any { it.folderUri == uri || it.backupUri == uri }) return
+        runCatching {
+            app.contentResolver.releasePersistableUriPermission(
+                Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+    }
+
     override suspend fun profiles(): List<ProfileView> = phone.profiles().filter { (_, p) -> p.removedAt == null }.map { (f, p) ->
         val core = core(f.id)
         ProfileView(
@@ -81,23 +108,24 @@ class DeviceAdapter(private val device: AndroidDevice, context: Context) : Devic
 
     /**
      * Syncs folder [folderId] now. When the sync says the key folder moved on (SPEC:R109), the folder opens again with
-     * its kept passphrase, as the harness does; only when none is kept, or it is refused, is the passphrase asked for.
+     * its kept passphrase, as the harness does, and is read once more with the new core, which reads the lines the old
+     * one held back under the new key; only when none is kept, or it is refused, is the passphrase asked for.
      */
     override suspend fun checkFolder(folderId: String): FolderCheck {
         val f = folder(folderId)
         if (!reachable(f)) return FolderCheck.Unreachable
         val core = phone.core(folderId) ?: return FolderCheck.UnlockAgain
         val report = core.syncNow()
-        if (report.unlockAgain) {
-            val kept = KeyVault.forFolder(app, folderId).loadPassphrase() ?: return FolderCheck.UnlockAgain
-            val opened = try {
-                phone.reopen(folderId, kept)
-            } finally {
-                kept.fill(' ')
-            }
-            if (opened !is Opened.Ready) return FolderCheck.UnlockAgain
+        if (!report.unlockAgain) return FolderCheck.Read(changed = report.imported.changed, waiting = report.imported.waiting)
+        val kept = KeyVault.forFolder(app, folderId).loadPassphrase() ?: return FolderCheck.UnlockAgain
+        val opened = try {
+            phone.reopen(folderId, kept)
+        } finally {
+            kept.fill(' ')
         }
-        return FolderCheck.Read(changed = report.imported.changed, waiting = report.imported.waiting)
+        if (opened !is Opened.Ready) return FolderCheck.UnlockAgain
+        val again = opened.core.syncNow()
+        return FolderCheck.Read(changed = report.imported.changed + again.imported.changed, waiting = again.imported.waiting)
     }
 
     override suspend fun setBackupFolder(folderId: String, uri: String) = device.setBackup(folderId, Uri.parse(uri))

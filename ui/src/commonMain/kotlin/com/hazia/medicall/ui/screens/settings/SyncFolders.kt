@@ -27,6 +27,7 @@ import com.hazia.medicall.ui.app.FolderPicker
 import com.hazia.medicall.ui.app.FolderView
 import com.hazia.medicall.ui.app.Gate
 import com.hazia.medicall.ui.app.Held
+import com.hazia.medicall.ui.app.Opening
 import com.hazia.medicall.ui.app.Screen
 import com.hazia.medicall.ui.screens.firstrun.PassphraseStep
 import com.hazia.medicall.ui.theme.MedicAllIcons
@@ -57,6 +58,7 @@ object SyncFoldersText {
     const val noBackup = "No backup folder yet"
     const val backupWritten = "Backup written."
     const val somethingWentWrong = "Something went wrong. Nothing was lost."
+    const val notThisFolder = "That folder isn't this sync folder. Nothing was changed. Choose the folder again."
 
     /** Test tag of the passphrase step drawn when a folder must be unlocked again (SPEC:R109). */
     const val unlockAgainTag = "syncFolders.unlockAgain"
@@ -126,11 +128,19 @@ private fun FolderCard(gate: Gate, holder: SyncFoldersHolder, folder: FolderView
             .background(c.card, MedicAllShapes.medium).padding(Space.cardPadding),
         verticalArrangement = Arrangement.spacedBy(Space.steps(3)),
     ) {
-        if (!folder.reachable || note == FolderNote.Unreachable) {
+        if (!folder.reachable || note == FolderNote.Unreachable || note == FolderNote.NotThisFolder) {
             // Not a live region: it is the folder's standing state, read with the card, not announced on every visit.
             IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.unreachable, c.text)
             Text(folder.label, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
-            PrimaryButton(SyncFoldersText.chooseAgain) { gate.pushFrom(Screen.SyncFolders, Screen.JoinFolder) }
+            when (note) {
+                FolderNote.NotThisFolder -> IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.notThisFolder, c.error, live = true)
+                FolderNote.CheckFailed -> IconLine(MedicAllIcons.Phosphor.Info, SyncFoldersText.somethingWentWrong, c.error, live = true)
+                else -> Unit
+            }
+            // The same folder picked again, not a join (SPEC:R16): it needs the activity's picker.
+            PrimaryButton(SyncFoldersText.chooseAgain, enabled = gate.picker != null && !holder.busy && !holder.picking) {
+                holder.chooseAgain(folder)
+            }
             return@Column
         }
         Text(folder.label, style = MedicAllTheme.type.heading, color = c.text, modifier = Modifier.semantics { heading() })
@@ -175,6 +185,9 @@ internal sealed interface FolderNote {
 
     /** The device failed while reading: words, not a crash. */
     data object CheckFailed : FolderNote
+
+    /** The folder picked again was not this sync folder (SPEC:R16): nothing changed. */
+    data object NotThisFolder : FolderNote
 }
 
 internal sealed interface BackupNote {
@@ -221,8 +234,14 @@ internal class SyncFoldersHolder(private val gate: Gate) : Held {
     }
 
     fun check(folder: FolderView) = act {
-        val found = device { checkFolder(folder.id) }.getOrNull()
-        when (found) {
+        read(folder)
+        load()
+        gate.refresh()
+    }
+
+    /** Reads [folder] now and notes what that found. */
+    private suspend fun read(folder: FolderView) {
+        when (val found = device { checkFolder(folder.id) }.getOrNull()) {
             null -> notes[folder.id] = FolderNote.CheckFailed
             is FolderCheck.Read -> notes[folder.id] = FolderNote.Read(now(), found.changed, found.waiting)
             FolderCheck.Unreachable -> notes[folder.id] = FolderNote.Unreachable
@@ -231,8 +250,34 @@ internal class SyncFoldersHolder(private val gate: Gate) : Held {
                 unlocking = folder
             }
         }
-        load()
-        gate.refresh()
+    }
+
+    /**
+     * "Choose folder again" on a folder that can't be reached (SPEC:R16): the folder picked is the same sync folder at a
+     * new grant, not a new one to join. When the device takes it, the folder is read at once; a tree that is not this
+     * folder changes nothing and says so.
+     */
+    fun chooseAgain(folder: FolderView) {
+        val picker = gate.picker ?: return
+        if (picking || busy) return
+        picking = true
+        picker.pick { uri ->
+            picking = false
+            if (uri != null) {
+                act {
+                    when (val r = device { regrantFolder(folder.id, uri) }.getOrNull()) {
+                        null -> notes[folder.id] = FolderNote.CheckFailed
+                        is Opening.Refused -> notes[folder.id] = FolderNote.NotThisFolder
+                        Opening.Ready -> {
+                            notes.remove(folder.id)
+                            read(folder)
+                        }
+                    }
+                    load()
+                    gate.refresh()
+                }
+            }
+        }
     }
 
     /**

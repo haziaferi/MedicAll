@@ -149,6 +149,16 @@ class Gate(
         return popped
     }
 
+    /**
+     * Pops [screen] when it is the top of the stack and [holder] is still its held holder ([held]); nothing otherwise.
+     * For work that finishes after the person may have left: Back pressed meanwhile, or the screen opened again with a
+     * new holder, must not have another screen popped in its place.
+     */
+    @Synchronized
+    internal fun leave(screen: Screen, holder: Any) {
+        if (_stack.lastOrNull() == screen && holders[screen]?.holder === holder) changeStack { it.dropLast(1) }
+    }
+
     /** Opens profile [ref] and returns to its Home. */
     fun open(ref: ProfileRef) {
         _openProfile.value = ref

@@ -43,6 +43,24 @@ class DeviceAdapterJoinTest {
         assertTrue("no key file written", !File(tree.dir, "keys").exists() || File(tree.dir, "keys").list().isNullOrEmpty())
     }
 
+    // SPEC:R16 "Choose folder again" through the adapter: the same folder opens with the passphrase its vault keeps and
+    // keeps its id; a tree that is not this folder (here, one with no key file) changes nothing.
+    @Test
+    fun folderPickedAgainOpensWithTheKeptPassphrase_SPEC_R16() = runBlocking {
+        assertEquals(Opening.Ready, adapter.join("Folder A", tree.uri.toString(), "invented-passphrase-a".toCharArray(), create = true))
+        val id = adapter.folders().single().id
+        assertEquals(Opening.Ready, adapter.regrantFolder(id, tree.uri.toString()))
+        assertEquals(listOf(id), adapter.folders().map { it.id })
+
+        val other = StubTree(context)
+        try {
+            assertEquals(Opening.Refused(Unlock.NoKeyFile), adapter.regrantFolder(id, other.uri.toString()))
+            assertEquals(tree.uri.toString(), device.device.folders().single().folderUri)
+        } finally {
+            other.clean()
+        }
+    }
+
     @Test
     fun joinWithCreateMakesTheKey_SPEC_R110() = runBlocking {
         val opened = adapter.join("Folder A", tree.uri.toString(), "invented-passphrase-a".toCharArray(), create = true)

@@ -344,4 +344,71 @@ class MedicAllDeviceTest {
         assertIs<Opened.Ready>(result.getValue(idB).getOrThrow())
         assertEquals(listOf("Profile B"), again.profiles().map { it.second.name })
     }
+
+    /** A copy of [from]'s files at a new place, as the same Syncthing folder reached by another URI. */
+    private fun copyOf(from: Path, name: String): Path {
+        val to = tmp.newFolder(name).toPath()
+        Files.walk(from).use { s ->
+            s.forEach { p -> val t = to.resolve(from.relativize(p).toString()); if (Files.isDirectory(p)) Files.createDirectories(t) else Files.copy(p, t) }
+        }
+        return to
+    }
+
+    // SPEC:R16 a folder whose grant was lost, picked again: the same folder (its id, database and records) at the URI
+    // picked, opened with the passphrase the device keeps. Not a join: nothing new is remembered.
+    @Test
+    fun aFolderPickedAgainKeepsItsIdAndRecords_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val one = phone.device()
+        val core = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val profile = core.addProfile("Profile A")
+        val id = one.folders().single().id
+        val moved = copyOf(folderA, "sync-a-moved")
+
+        val again = assertIs<Opened.Ready>(one.regrant(id, moved.toString(), passA.toCharArray())).core
+        assertEquals(listOf(JoinedFolder(id, "Folder A", moved.toString(), null)), one.folders())
+        assertTrue(one.core(id) === again)
+        assertEquals(listOf(profile), again.profiles().map { it.id })
+        assertFailsWith<IllegalStateException> { core.backUp(DirectoryBackupTarget(tmp.newFolder("old").toPath())) }
+
+        // Kept: a restart opens it at the URI picked.
+        val restarted = phone.device()
+        assertIs<Opened.Ready>(restarted.openAll { passA.toCharArray() }.getValue(id).getOrThrow())
+        assertEquals(listOf("Profile A"), restarted.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R10 a folder shut at start (its grant lost) is picked again and opens, with its records.
+    @Test
+    fun aShutFolderPickedAgainOpens_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile A")
+        val shut = phone.device()
+        val id = shut.folders().single().id
+        assertNull(shut.core(id))
+
+        assertIs<Opened.Ready>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertEquals(listOf("Profile A"), shut.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R10 a tree that is not this folder is refused, and nothing changes: another joined folder, a folder
+    // whose key the kept passphrase does not open, or one with the same passphrase but a key of its own.
+    @Test
+    fun anotherFolderPickedAgainIsRefused_SPEC_R16() = runBlocking {
+        val one = Phone("phone-1").device()
+        val core = assertIs<Opened.Ready>(one.join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        assertIs<Opened.Ready>(one.join("Folder B", folderB.toString(), passB.toCharArray(), create = true))
+        val before = one.folders()
+        val id = before.first().id
+
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(one.regrant(id, folderB.toString(), passA.toCharArray())).reason)
+        val otherKey = tmp.newFolder("sync-c").toPath()
+        assertIs<Opened.Refused>(one.regrant(id, otherKey.toString(), passA.toCharArray()))
+        KeyFolder(DirectorySyncFolder(otherKey)).create(passA.toCharArray())
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(one.regrant(id, otherKey.toString(), passA.toCharArray())).reason)
+
+        assertEquals(before, one.folders())
+        assertTrue(one.core(id) === core)
+        assertFailsWith<IllegalArgumentException> { one.regrant("no-such-folder", folderA.toString(), passA.toCharArray()) }
+        Unit
+    }
 }

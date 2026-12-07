@@ -95,6 +95,9 @@ object LockScreenText {
     const val fingerprintLost =
         "Fingerprint unlock is off because the phone's fingerprints changed. Use your PIN. You can turn fingerprint on again in Settings."
     const val couldNotCheck = "Couldn't check that. Try again."
+
+    /** A PIN of the wrong length, which is not tried (SPEC:R11). */
+    val pinDigits = "A PIN has ${AppLock.PIN_DIGITS.first} to ${AppLock.PIN_DIGITS.last} digits. Nothing was tried."
 }
 
 /** Test tags of the lock screen's marks. */
@@ -328,8 +331,18 @@ internal class LockModel(
     fun fingerprintShown(port: FingerprintPort?): Boolean =
         port != null && !fingerprintLost && lock.fingerprintOn && port.available()
 
-    /** Tries the PIN typed in [field] (the keyboard's Done). */
-    fun submitPin(field: TextFieldState) = submit(field, forgotten = false, check = { unlock(it) })
+    /**
+     * Tries the PIN typed in [field] (the keyboard's Done). Fewer or more digits than a PIN has (SPEC:R11: 4 to 6) never
+     * reach the lock, so they cost no try: the field empties and the length is said.
+     */
+    fun submitPin(field: TextFieldState) {
+        if (!busy && !waiting && field.text.isNotEmpty() && field.text.length !in AppLock.PIN_DIGITS) {
+            field.clearText()
+            message = LockMessage(LockScreenText.pinDigits)
+            return
+        }
+        submit(field, forgotten = false, check = { unlock(it) })
+    }
 
     /**
      * Removes a forgotten PIN with the passphrase typed in [field]; on success the fingerprint's key goes too, after the
