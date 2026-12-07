@@ -243,6 +243,38 @@ class FolderRegistryTest {
         assertTrue(file.keptAside.isEmpty())
     }
 
+    // SPEC:R16 each folder's key id is kept with it, written only when it changes; a file from before it reads whole.
+    @Test
+    fun aFoldersKeyIdIsKept_SPEC_R16() {
+        val file = MemorySealedFile()
+        val registry = FolderRegistry(file)
+        val a = registry.add("Folder A", "content://tree/folder-a", keyId = "invented-key-1")
+        val b = registry.add("Folder B", "content://tree/folder-b")
+        assertEquals(listOf(a, b), FolderRegistry(file).folders())
+        assertEquals("invented-key-1", a.keyId)
+
+        val written = file.bytes!!.decodeToString()
+        registry.setKeyId(a.id, "invented-key-1")
+        assertEquals(written, file.bytes!!.decodeToString(), "the same id writes nothing")
+        registry.setKeyId(b.id, "invented-key-2")
+        registry.moveTo(a.id, "content://tree/folder-a2", "invented-key-3")
+        assertEquals(
+            listOf(a.copy(folderUri = "content://tree/folder-a2", keyId = "invented-key-3"), b.copy(keyId = "invented-key-2")),
+            FolderRegistry(file).folders(),
+        )
+
+        // A file from before the key id (no "key"), or one that does not read, keeps the folder with none.
+        for (raw in listOf(
+            Regex(""","key":"[^"]*"""").replace(file.bytes!!.decodeToString(), ""),
+            file.bytes!!.decodeToString().replace(""""key":"invented-key-2"""", """"key":{"no":1}"""),
+        )) {
+            file.bytes = raw.encodeToByteArray()
+            assertTrue(FolderRegistry(file).folders().any { it.keyId == null })
+            assertEquals(2, FolderRegistry(file).folders().size)
+        }
+        assertTrue(file.keptAside.isEmpty())
+    }
+
     @Test
     fun aLookThatDoesNotReadIsTheDefaultAndNeverSetsTheFileAside_SPEC_R114() {
         val file = MemorySealedFile()

@@ -21,8 +21,13 @@ import kotlinx.serialization.json.jsonPrimitive
  * A sync folder this device joins (SPEC:R110): [folderUri] is where Syncthing keeps it, [backupUri] the backup
  * folder chosen for it (SPEC:R22), null until chosen. Its records live in their own database, [databaseName],
  * under their own key (SPEC:R10).
+ *
+ * [keyId] is the sync folder's identity: the id of its key when this device last opened it (SPEC:R16). Every key file
+ * of that folder after it holds it in its chain (a passphrase change seals the older keys in, SPEC:R109), and no other
+ * folder's does, so a folder picked again is checked against it. Null for a folder joined before it was kept, until
+ * the folder next opens.
  */
-data class JoinedFolder(val id: String, val label: String, val folderUri: String, val backupUri: String?) {
+data class JoinedFolder(val id: String, val label: String, val folderUri: String, val backupUri: String?, val keyId: String? = null) {
     val databaseName: String get() = "medicall-$id.db"
 }
 
@@ -45,6 +50,7 @@ data class DeviceSettings(
                 put("label", JsonPrimitive(f.label))
                 put("folder", JsonPrimitive(f.folderUri))
                 put("backup", f.backupUri?.let(::JsonPrimitive) ?: JsonNull)
+                put("key", f.keyId?.let(::JsonPrimitive) ?: JsonNull)
             }
         }))
         put("lock", Json.parseToJsonElement(lock.encode().decodeToString()))
@@ -80,7 +86,9 @@ data class DeviceSettings(
                     runCatching {
                         val f = e.jsonObject
                         fun text(key: String) = f.getValue(key).jsonPrimitive.takeUnless { it is JsonNull }?.content
-                        JoinedFolder(text("id")!!, text("label")!!, text("folder")!!, text("backup"))
+                        // A folder's key id missing (a file from before it) is null, and the file is still whole.
+                        val keyId = runCatching { f["key"]?.jsonPrimitive?.takeUnless { it is JsonNull }?.content }.getOrNull()
+                        JoinedFolder(text("id")!!, text("label")!!, text("folder")!!, text("backup"), keyId)
                     }.getOrNull().also { if (it == null) whole = false }
                 }
             val lockJson = runCatching { o.getValue("lock") as JsonObject }.getOrNull()
@@ -129,10 +137,10 @@ class FolderRegistry(private val file: SealedFile) {
      * Joins a new folder at [folderUri], under [id] (a new one by default); a folder already joined throws an
      * [IllegalStateException].
      */
-    @Synchronized fun add(label: String, folderUri: String, id: String = Ids.new()): JoinedFolder {
+    @Synchronized fun add(label: String, folderUri: String, id: String = Ids.new(), keyId: String? = null): JoinedFolder {
         checkNew(folderUri)
         require(settings.folders.none { it.id == id }) { "folder id $id is taken" }
-        val folder = JoinedFolder(id, label, folderUri, backupUri = null)
+        val folder = JoinedFolder(id, label, folderUri, backupUri = null, keyId = keyId)
         save(settings.copy(folders = settings.folders + folder))
         return folder
     }
@@ -144,9 +152,15 @@ class FolderRegistry(private val file: SealedFile) {
      * Folder [id] is now reached at [folderUri] (picked again after its grant was lost, SPEC:R16): the same folder, its id
      * and backup folder kept. A URI joined as another folder throws an [IllegalStateException].
      */
-    @Synchronized fun moveTo(id: String, folderUri: String) {
+    @Synchronized fun moveTo(id: String, folderUri: String, keyId: String) {
         check(settings.folders.none { it.id != id && it.folderUri == folderUri }) { "this folder is already joined" }
-        change(id) { it.copy(folderUri = folderUri) }
+        change(id) { it.copy(folderUri = folderUri, keyId = keyId) }
+    }
+
+    /** Folder [id]'s key is now [keyId] (SPEC:R16): saved only when it differs, so an ordinary open writes nothing. */
+    @Synchronized fun setKeyId(id: String, keyId: String) {
+        if (settings.folders.firstOrNull { it.id == id }?.keyId == keyId) return
+        change(id) { it.copy(keyId = keyId) }
     }
 
     @Synchronized fun rename(id: String, label: String) = change(id) { it.copy(label = label) }

@@ -366,7 +366,7 @@ class MedicAllDeviceTest {
         val moved = copyOf(folderA, "sync-a-moved")
 
         val again = assertIs<Opened.Ready>(one.regrant(id, moved.toString(), passA.toCharArray())).core
-        assertEquals(listOf(JoinedFolder(id, "Folder A", moved.toString(), null)), one.folders())
+        assertEquals(listOf(JoinedFolder(id, "Folder A", moved.toString(), null, core.keyId)), one.folders())
         assertTrue(one.core(id) === again)
         assertEquals(listOf(profile), again.profiles().map { it.id })
         assertFailsWith<IllegalStateException> { core.backUp(DirectoryBackupTarget(tmp.newFolder("old").toPath())) }
@@ -410,5 +410,71 @@ class MedicAllDeviceTest {
         assertTrue(one.core(id) === core)
         assertFailsWith<IllegalArgumentException> { one.regrant("no-such-folder", folderA.toString(), passA.toCharArray()) }
         Unit
+    }
+
+    // SPEC:R16 SPEC:R10 the HIGH case: a folder shut at start has no open key chain to compare, and another folder made
+    // with the same passphrase opens with it. The key id kept at the join tells them apart: refused, nothing written,
+    // remembered or opened, and the other folder's files are left as they were.
+    @Test
+    fun aShutFolderIsNotTakenForAnotherWithItsPassphrase_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile A")
+        val other = Phone("phone-2").device()
+        assertIs<Opened.Ready>(other.join("Folder X", folderB.toString(), passA.toCharArray(), create = true)).core.addProfile("Profile X")
+        other.closeAll {}
+
+        val shut = phone.device()
+        val before = shut.folders()
+        val id = before.single().id
+        val files = snapshot(folderB)
+        assertEquals(Unlock.WrongPassphrase, assertIs<Opened.Refused>(shut.regrant(id, folderB.toString(), passA.toCharArray())).reason)
+        assertEquals(before, shut.folders())
+        assertEquals(before, phone.device().folders(), "nothing written")
+        assertNull(shut.core(id))
+        assertTrue(shut.profiles().isEmpty())
+        assertEquals(files, snapshot(folderB), "the other folder is left as it was")
+
+        // The folder's own files, at a new place, still open.
+        assertIs<Opened.Ready>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertEquals(listOf("Profile A"), shut.profiles().map { it.second.name })
+    }
+
+    // SPEC:R16 SPEC:R109 the folder's passphrase changed on another device while this one was shut: its new key file
+    // still carries the key kept here, so it is the same folder, and the new key id is kept from then on.
+    @Test
+    fun aShutFolderPickedAgainAfterAPassphraseChangeOpens_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val joined = assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val first = joined.keyId
+        val moved = copyOf(folderA, "sync-a-moved")
+        KeyFolder(DirectorySyncFolder(moved)).change(passA.toCharArray(), passB.toCharArray())
+
+        val shut = phone.device()
+        val id = shut.folders().single().id
+        val again = assertIs<Opened.Ready>(shut.regrant(id, moved.toString(), passB.toCharArray())).core
+        assertTrue(again.keyId != first)
+        assertEquals(again.keyId, phone.device().folders().single().keyId)
+    }
+
+    // SPEC:R16 a folder joined before key ids were kept has none: it gets it at its next open. Until then, shut, it is
+    // not guessed at: even its own files are refused.
+    @Test
+    fun aFolderJoinedBeforeKeyIdsGetsItsIdAtTheNextOpen_SPEC_R16() = runBlocking {
+        val phone = Phone("phone-1")
+        val core = assertIs<Opened.Ready>(phone.device().join("Folder A", folderA.toString(), passA.toCharArray(), create = true)).core
+        val keyId = core.keyId
+        val id = phone.device().folders().single().id
+        // As a file written before the key id was kept.
+        phone.settings.bytes = Regex(""","key":"[^"]*"""").replace(phone.settings.bytes!!.decodeToString(), "").encodeToByteArray()
+        assertNull(phone.device().folders().single().keyId)
+
+        val shut = phone.device()
+        assertIs<Opened.Refused>(shut.regrant(id, copyOf(folderA, "sync-a-moved").toString(), passA.toCharArray()))
+        assertNull(shut.core(id))
+
+        val opened = phone.device()
+        assertIs<Opened.Ready>(opened.openAll { passA.toCharArray() }.getValue(id).getOrThrow())
+        assertEquals(keyId, opened.folders().single().keyId)
+        assertEquals(keyId, phone.device().folders().single().keyId, "written down")
     }
 }

@@ -3,7 +3,11 @@ package com.hazia.medicall
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hazia.medicall.core.crypto.KeyFolder
+import com.hazia.medicall.data.MedicAllCore
+import com.hazia.medicall.data.MedicAllDatabase
 import com.hazia.medicall.data.Opened
+import com.hazia.medicall.data.blob.DirectoryBlobStore
+import com.hazia.medicall.data.openEncryptedDatabase
 import com.hazia.medicall.data.sync.DirectorySyncFolder
 import com.hazia.medicall.ui.app.FolderCheck
 import kotlinx.coroutines.runBlocking
@@ -27,13 +31,32 @@ class DeviceAdapterCheckTest {
     private val run = UUID.randomUUID().toString()
     private val folder = StubTree(context)
     private val made = mutableListOf<AndroidDevice>()
+    private val peerDb = "peer-$run.db"
+    private val peerFiles = File(context.filesDir, "peer-$run")
+    private var peer: MedicAllDatabase? = null
 
-    private fun device(n: Int) =
-        AndroidDevice(context, KeyVault(context).sealedFile(File(context.filesDir, "check-test-$run-$n.sealed"))).also { made += it }
+    private fun device() =
+        AndroidDevice(context, KeyVault(context).sealedFile(File(context.filesDir, "check-test-$run.sealed"))).also { made += it }
+
+    /**
+     * The other device: its own device id, database and files, reaching the same tree directly. Two [AndroidDevice]s in
+     * one app share the app's device id, so one would take the other's log for its own and never read it.
+     */
+    private suspend fun peerCore(passphrase: String): MedicAllCore {
+        val db = peer ?: openEncryptedDatabase(context, ByteArray(32) { (it * 7 + 3).toByte() }, peerDb).database.also { peer = it }
+        val opened = MedicAllCore.open(
+            db, DirectorySyncFolder(folder.dir.toPath()), "invented-peer-device", passphrase.toCharArray(),
+            DirectoryBlobStore(File(peerFiles, "blobs").toPath()), File(peerFiles, "work"),
+        )
+        return (opened as Opened.Ready).core
+    }
 
     @After fun clean() {
         val ids = made.flatMap { d -> d.device.folders().map { it.id } }.toSet()
         made.forEach { it.close() }
+        peer?.close()
+        context.deleteDatabase(peerDb)
+        peerFiles.deleteRecursively()
         for (id in ids) {
             context.deleteDatabase("medicall-$id.db")
             context.filesDir.listFiles { f -> id in f.name }?.forEach { it.deleteRecursively() }
@@ -47,18 +70,15 @@ class DeviceAdapterCheckTest {
     @Test
     fun oneCheckReadsWhatWasWrittenUnderTheNewKey_SPEC_R109() = runBlocking {
         val passphrase = "invented-passphrase-r109"
-        val here = device(1)
+        val here = device()
         val adapter = DeviceAdapter(here, context)
         assertTrue(here.device.join("Folder A", folder.uri.toString(), passphrase.toCharArray(), create = true) is Opened.Ready)
         val id = adapter.folders().single().id
-        val other = device(2)
-        val otherCore = (other.device.join("Folder A", folder.uri.toString(), passphrase.toCharArray()) as Opened.Ready).core
-        otherCore.syncNow()
+        peerCore(passphrase).syncNow()
 
         // The other device moves the key on (the same passphrase, a new key), then writes under it.
         KeyFolder(DirectorySyncFolder(folder.dir.toPath())).change(passphrase.toCharArray(), passphrase.toCharArray())
-        val otherId = other.device.folders().single().id
-        val renewed = (other.device.reopen(otherId, passphrase.toCharArray()) as Opened.Ready).core
+        val renewed = peerCore(passphrase)
         renewed.addProfile("Profile B")
         renewed.syncNow()
 
