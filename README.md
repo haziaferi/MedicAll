@@ -22,6 +22,29 @@ Pick the merge method per pull request:
 
 Whoever opens a pull request names the method it expects in the description.
 
+## How to build a release
+
+**Packages.** The release is `com.hazia.medicall`. A debug build is `com.hazia.medicall.debug` and holds invented data only, so the two never replace or read each other. The instrumented tests run on a third build type, `minifiedTest`: the release's code as R8 leaves it, signed with the debug key, under the release's package. Run them only on a phone that has no release installed, because a connected run uninstalls the app it tested.
+
+**The release key is the owner's.** Make it once, keep it outside this repository, and back it up with its passwords: a release can only be updated with the same key. For example:
+
+```
+keytool -genkeypair -v -keystore <path outside the repository>/medicall-release.jks -alias medicall -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then name it in `~/.gradle/gradle.properties` (your user folder, never the repository's `gradle.properties`, SPEC:R06):
+
+```
+medicall.storeFile=<absolute path to medicall-release.jks>
+medicall.storePassword=<store password>
+medicall.keyAlias=medicall
+medicall.keyPassword=<key password>
+```
+
+**Build it** with `./gradlew :android:assembleRelease`. The signed APK is `android/build/outputs/apk/release/android-release.apk`; check it with `apksigner verify --print-certs` before you share it. The release is built with R8 and resource shrinking (`android/proguard-rules.pro`).
+
+**Without the key** the build stops at `validateSigningRelease` and names the missing properties. CI builds the release unsigned with `./gradlew :android:lintRelease :android:assembleRelease -x validateSigningRelease`, so a broken release build is caught without the key ever leaving your machine.
+
 ## Licence
 
 GPL-3.0. See [`LICENSE`](LICENSE).

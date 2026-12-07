@@ -58,9 +58,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Build both APKs before the emulator starts, so its boot timeout is not spent compiling.
+      # Build both APKs before the emulator starts, so its boot timeout is not spent compiling. The tests run on the
+      # minifiedTest build: the release's code as R8 leaves it, signed with the debug key.
       - name: Build the app and test APKs
-        run: ./gradlew :android:assembleDebug :android:assembleDebugAndroidTest
+        run: ./gradlew :android:assembleMinifiedTest :android:assembleMinifiedTestAndroidTest
 
       - name: Instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -70,7 +71,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ./gradlew :android:connectedDebugAndroidTest
+          script: ./gradlew :android:connectedMinifiedTestAndroidTest
 
       - name: Keep the test reports
         if: failure()

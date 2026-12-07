@@ -6,11 +6,11 @@ import android.provider.DocumentsContract
 import java.io.File
 import java.util.UUID
 
-/** A fresh tree in the debug build's [StubDocumentsProvider], with its files reachable directly for checks. */
+/** A fresh tree in the test build's [StubDocumentsProvider], with its files reachable directly for checks. */
 class StubTree(context: Context) {
     private val id = "tree-${UUID.randomUUID()}"
     val dir: File = File(StubDocumentsProvider.base(context.filesDir), id).also { it.mkdirs() }
-    val uri: Uri = DocumentsContract.buildTreeDocumentUri(StubDocumentsProvider.AUTHORITY, id)
+    val uri: Uri = DocumentsContract.buildTreeDocumentUri(StubDocumentsProvider.authority(context), id)
 
     fun clean() {
         StubDocumentsProvider.revoked = false

@@ -7,7 +7,7 @@
              MANAGE_DOCUMENTS (a system permission) keeps every other app out. -->
         <provider
             android:name=".StubDocumentsProvider"
-            android:authorities="com.hazia.medicall.stubdocs"
+            android:authorities="${applicationId}.stubdocs"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS" />
