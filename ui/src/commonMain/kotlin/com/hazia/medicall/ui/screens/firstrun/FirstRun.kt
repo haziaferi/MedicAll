@@ -152,6 +152,8 @@ object FirstRunTags {
 fun FirstRun(gate: Gate) {
     // The holder ends itself once the gate moves past first run (not on a rotation, nor the lock), drawn again or not.
     val state = remember(gate) { firstRunOf(gate) }
+    // Once this composition has applied: the holder's answer is never written while the snapshot it was made in is open.
+    LaunchedEffect(state) { state.startResume() }
     // Until the device says whether first run resumes, the ground alone: no step to tap and then be overtaken.
     if (state.resuming) return Box(Modifier.fillMaxSize().background(MedicAllTheme.colours.ground))
     // The device failed while first run resumed: never back to its first step, which can't finish with a folder joined.

@@ -107,8 +107,21 @@ class FirstRunState internal constructor(private val gate: Gate, private val tod
     var resuming by mutableStateOf(true)
         private set
 
-    init {
+    private var resumeStarted = false
+
+    /**
+     * Asks the device whether first run resumes, once ([resume]). Started by the screen once it is composed
+     * ([FirstRun]'s LaunchedEffect), never from this holder's making: the holder is made during a composition, inside
+     * its snapshot, and an answer written from the IO thread before that composition applied was lost on an API 36
+     * emulator (1 start in 4: [resuming] stayed true and first run stayed a blank ground). Main thread.
+     */
+    fun startResume() {
+        if (resumeStarted) return
+        resumeStarted = true
         resume()
+    }
+
+    init {
         // First run is over once the gate moves past it: not to the lock (a folder picked meanwhile is answered to this
         // holder after the unlock: SPEC:R11), and whether or not first run is drawn again on the way (Locked, then
         // Ready). Read from the gate, not from the screen's disposal, which the lock also causes. Unconfined: nothing

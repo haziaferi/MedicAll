@@ -11,6 +11,8 @@ on:
     paths: &code
       - "core/**"
       - "data/**"
+      # The release smoke check runs the screens too: a change there alone (#33's first-run start) must reach it.
+      - "ui/**"
       - "android/**"
       - "gradle/**"
       - "*.gradle.kts"
