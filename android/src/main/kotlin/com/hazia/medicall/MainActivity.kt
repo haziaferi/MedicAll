@@ -160,6 +160,19 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    /**
+     * `adb shell dumpsys activity top` (shell only): where the start stands, by name only. Building, a gate in Starting and
+     * first run waiting on its resume all draw the same blank ground; this tells them apart (CI's smoke check keeps it).
+     */
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        super.dump(prefix, fd, writer, args)
+        val gate = app.gate
+        writer.println("${prefix}MedicAll start: boot=${app.boot.value::class.simpleName} device=${app.device != null} bound=$bound")
+        if (gate != null) {
+            writer.println("${prefix}MedicAll gate: state=${gate.state.value} stack=${gate.stack} firstRun=[${com.hazia.medicall.ui.screens.firstrun.firstRunStanding(gate)}]")
+        }
+    }
+
     override fun onDestroy() {
         // A recreated activity may have bound its own ports already: only this one's are let go.
         app.gate?.let { if (it.picker === picker && it.fingerprint === fingerprint) it.detach() }

@@ -339,6 +339,10 @@ private val firstRuns = HashMap<Gate, FirstRunState>()
 internal fun firstRunOf(gate: Gate): FirstRunState =
     firstRuns[gate]?.takeUnless { it.finished } ?: FirstRunState(gate).also { firstRuns[gate] = it }
 
+/** Where [gate]'s first run stands, by name only (no value the person typed), for the shell's state dump. Main thread. */
+fun firstRunStanding(gate: Gate): String =
+    firstRuns[gate]?.let { "resuming=${it.resuming} resumeFailed=${it.resumeFailed} step=${it.step} finished=${it.finished}" } ?: "not made"
+
 /**
  * The passphrase screen outside first run (SPEC:R109): [folder] did not open and is asked for again; with no folder,
  * joining another one (SPEC:R110), where the folder is picked first.
