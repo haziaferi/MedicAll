@@ -60,9 +60,11 @@ android {
         // The release exactly as R8 leaves it, signed with the debug key so CI can install it without the owner's key:
         // instrumented.yml's smoke check installs and launches it on the emulators. No test code is in it or runs
         // against it: R8 rewrites the Kotlin runtime code a test APK would share, so a test APK cannot run against a
-        // shrunk app (plan 2026-12-07, PR 1). The instrumented suite runs on the debug build.
+        // shrunk app (plan 2026-12-07, PR 1). The instrumented suite runs on the debug build. A package of its own, so a
+        // debug-signed copy never takes the release's id on a phone, where a real release could not install over it.
         create("minifiedTest") {
             initWith(getByName("release"))
+            applicationIdSuffix = ".minified"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }

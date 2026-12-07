@@ -24,7 +24,7 @@ Whoever opens a pull request names the method it expects in the description.
 
 ## How to build a release
 
-**Packages.** The release is `com.hazia.medicall`. A debug build is `com.hazia.medicall.debug` and holds invented data only, so the two never replace or read each other. The instrumented tests run on the debug build. A third build type, `minifiedTest`, is the release exactly as R8 leaves it, signed with the debug key under the release's package: CI installs and launches it on emulators as a smoke check (`tools/ci-smoke-release.sh`). No test code runs against it, because R8 rewrites the Kotlin runtime code a test APK would share.
+**Packages.** The release is `com.hazia.medicall`. A debug build is `com.hazia.medicall.debug` and holds invented data only, so the two never replace or read each other. The instrumented tests run on the debug build. A third build type, `minifiedTest`, is the release exactly as R8 leaves it, signed with the debug key under a package of its own (`com.hazia.medicall.minified`, so it never takes the release's id on a phone): CI installs and launches it on emulators as a smoke check (`tools/ci-smoke-release.sh`). No test code runs against it, because R8 rewrites the Kotlin runtime code a test APK would share.
 
 **The release key is the owner's.** Make it once, keep it outside this repository, and back it up with its passwords: a release can only be updated with the same key. For example:
 

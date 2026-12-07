@@ -7,7 +7,9 @@
 set -u
 out=android/build/reports/androidTests/smoke
 apk=android/build/outputs/apk/minifiedTest/android-minifiedTest.apk
-pkg=com.hazia.medicall
+# minifiedTest's own package (build.gradle.kts); MainActivity keeps the release's class name.
+pkg=com.hazia.medicall.minified
+activity=com.hazia.medicall.MainActivity
 title="Welcome to MedicAll"
 mkdir -p "$out"
 
@@ -16,7 +18,7 @@ adb logcat -c || true
 adb logcat -v time > "$out/logcat.txt" 2>&1 &
 logcat=$!
 
-adb shell am start -W -n "$pkg/.MainActivity" > "$out/am-start.txt" 2>&1
+adb shell am start -W -n "$pkg/$activity" > "$out/am-start.txt" 2>&1
 cat "$out/am-start.txt"
 
 # First run, drawn once the device is built on its background thread: up to 30 seconds.
