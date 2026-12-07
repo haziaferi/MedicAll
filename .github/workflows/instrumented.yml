@@ -17,6 +17,7 @@ on:
       - "gradle.properties"
       - ".github/workflows/instrumented.yml"
       - "tools/ci-connected.sh"
+      - "tools/minified-test-missing.py"
   push:
     branches: [main]
     paths: *code
@@ -63,6 +64,11 @@ jobs:
       # minifiedTest build: the release's code as R8 leaves it, signed with the debug key.
       - name: Build the app and test APKs
         run: ./gradlew :android:assembleMinifiedTest :android:assembleMinifiedTestAndroidTest
+
+      # A class the tests call that R8 removed from the app crashes the runner before any test starts, and the run
+      # hangs: caught here in seconds instead (android/proguard-minifiedtest-rules.pro says how to add one).
+      - name: Nothing the tests call is missing from the minified app
+        run: python3 tools/minified-test-missing.py
 
       - name: Instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

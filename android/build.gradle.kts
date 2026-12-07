@@ -64,6 +64,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
             testProguardFiles("proguard-test-rules.pro")
+            // What the tests call that the app itself never uses as a class (found by comparing the APKs: the file says how).
+            proguardFile("proguard-minifiedtest-rules.pro")
         }
     }
     testBuildType = "minifiedTest"
